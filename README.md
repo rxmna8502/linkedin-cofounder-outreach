@@ -16,7 +16,7 @@ An open-source Playwright + local TF-IDF outreach assistant for internship seeke
 
 1. Install [uv](https://docs.astral.sh/uv/) and clone this repo:
    ```powershell
-   git clone https://github.com/sairaman436/linkedin-cofounder-outreach.git
+   git clone https://github.com/rxmna8502/linkedin-cofounder-outreach.git
    cd linkedin-cofounder-outreach
    uv sync
    uv run playwright install chromium
