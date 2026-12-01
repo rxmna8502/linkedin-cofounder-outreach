@@ -1,6 +1,10 @@
 # LinkedIn Co-Founder Outreach Suite
 
-An open-source Playwright + local TF-IDF outreach assistant for internship seekers. It discovers **active** Co-Founders on LinkedIn, checks location and recent activity **first** (ignoring inactive profiles even if they match well), scores skills locally with zero LLM API cost, generates natural `<300`-char connection notes, follows up on accepted requests, and cleans up stale pending invitations.
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
+[![Playwright](https://img.shields.io/badge/playwright-chromium-green.svg)](https://playwright.dev/python/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+An open-source Playwright + local TF-IDF outreach assistant built for internship seekers. It discovers **active** Co-Founders on LinkedIn, checks location and recent activity **first** (ignoring inactive accounts even when their profile matches well), scores skill overlap locally with zero LLM API cost, generates natural `<300`-character connection notes, follows up on accepted requests, and cleans up stale pending invitations.
 
 > **Disclaimer:** Provided for personal productivity and educational purposes. Automated interaction with LinkedIn may violate LinkedIn's Terms of Service—use responsibly, keep conservative cooldowns/caps, and never commit your `chrome_profile/` or `outreach_log.csv`.
 
@@ -11,6 +15,20 @@ An open-source Playwright + local TF-IDF outreach assistant for internship seeke
 - **Local TF-IDF + skill matching (`matcher.py`):** Scores `Headline`, `About`, `Experience`, and `Activity` against your `skills`, `target_domains`, and `my_bio` (default minimum `40%`) with zero external AI API keys.
 - **Natural custom notes + InMail fallback:** Generates varied, grammatically clean `<=300`-char connection notes referencing the founder's company/product and shared skills, plus optional Premium InMail fallback (`>= 65%` match, capped at `3` per run).
 - **Follow-up DMs (`follow_up.py`), invite cleanup (`cleanup_invites.py`), & stats (`stats.py`):** Message accepted connections with your resume/portfolio links, withdraw unanswered pending invites (`>= 21` days), and inspect stats.
+
+## Example Output
+
+```text
+[Candidate 1/45 | Sent: 0/15] Aarav Mehta
+Profile : https://www.linkedin.com/in/aarav-mehta
+Headline: Co-Founder & CTO @ NovaAI | Building LLM developer tools
+Location: Hyderabad, Telangana, India
+Activity: active (2d ago) (score=0.95)
+ML Match: 74.3% (TF-IDF=0.142 | Skills=[Python, AI, LLM] | Activity=active (2d ago))
+Custom Note (248/300 chars): "Hi Aarav, really impressed by how NovaAI is building LLM developer tools. I'm seeking a Software & AI Engineering internship where I can contribute with Python—happy to share my resume and projects if you're open to a quick chat!"
+Result  : [sent] Connection request + note sent!
+Cooldown timer started (90s before next profile)...
+```
 
 ## Setup
 
@@ -39,3 +57,7 @@ uv run python follow_up.py             # send follow-up DMs
 uv run python cleanup_invites.py --dry-run
 uv run python stats.py
 ```
+
+---
+
+⭐ If this helped your internship hunt, consider giving the repo a star on [GitHub](https://github.com/rxmna8502/linkedin-cofounder-outreach) so other students can find it!
