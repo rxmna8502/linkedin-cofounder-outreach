@@ -1,0 +1,9 @@
+[project]
+name = "linkedin-outreach"
+version = "0.1.0"
+description = "Human-in-the-loop LinkedIn Co-Founder internship outreach assistant with a 90s cooldown timer."
+requires-python = ">=3.11"
+dependencies = [
+    "playwright>=1.49.0",
+    "scikit-learn>=1.9.1",
+]
