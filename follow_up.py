@@ -90,6 +90,22 @@ def _find_profile_message_button(page: Page) -> Locator | None:
     ])
 
 
+def _type_multiline_safely(page: Page, box: Locator, text: str) -> None:
+    """Type multiline text using Shift+Enter so LinkedIn Enter-to-Send never fires mid-message."""
+    box.click(timeout=3000)
+    page.keyboard.press("Control+A")
+    page.keyboard.press("Backspace")
+    lines = text.split("\n")
+    for idx, line in enumerate(lines):
+        if line:
+            page.keyboard.insert_text(line)
+        if idx < len(lines) - 1:
+            page.keyboard.press("Shift+Enter")
+    # Trigger a keyup event so LinkedIn's composer enables the Send button.
+    page.keyboard.type(" ", delay=10)
+    page.keyboard.press("Backspace")
+
+
 def send_followup_dm(page: Page, dm_text: str, dry_run: bool = False) -> tuple[str, str]:
     """Open the profile's Message box and send a follow-up DM if no reply/DM was already sent."""
     _close_open_chat_overlays(page)
@@ -100,14 +116,16 @@ def send_followup_dm(page: Page, dm_text: str, dry_run: bool = False) -> tuple[s
 
     msg_btn.click(timeout=5000)
 
-    # Wait up to 5s for the message box to appear (in overlay or /messaging/ page).
+    # Wait up to 5s for the message box to appear (in overlay, dialog, or /messaging/ page).
     body_box = None
     deadline = time.monotonic() + 5.0
     while time.monotonic() < deadline:
         body_box = _first_visible([
             page.locator("div.msg-form__contenteditable[contenteditable='true']"),
             page.locator("div.msg-form__contenteditable"),
+            page.locator("div[aria-label*='Write a message' i][contenteditable='true']"),
             page.locator("aside#msg-overlay div[role='textbox']"),
+            page.locator("div[role='dialog'] div[role='textbox']"),
             page.locator("div[role='textbox'][contenteditable='true']"),
             page.locator("textarea[name='message']"),
         ])
@@ -125,12 +143,7 @@ def send_followup_dm(page: Page, dm_text: str, dry_run: bool = False) -> tuple[s
         if existing_events.count() > 1:
             return "already_messaged", "Conversation already has messages; skipping to avoid double-texting."
 
-    body_box.click(timeout=3000)
-    page.wait_for_timeout(200)
-    try:
-        body_box.fill(dm_text)
-    except Exception:
-        page.keyboard.type(dm_text, delay=8)
+    _type_multiline_safely(page, body_box, dm_text)
     page.wait_for_timeout(500)
 
     if dry_run:
@@ -140,19 +153,12 @@ def send_followup_dm(page: Page, dm_text: str, dry_run: bool = False) -> tuple[s
         page.locator("button.msg-form__send-button"),
         page.locator("aside#msg-overlay button[type='submit']"),
         page.locator("aside#msg-overlay button:has-text('Send')"),
+        page.locator("div[role='dialog'] button:has-text('Send')"),
         page.locator("button[type='submit']:has-text('Send')"),
         page.locator("button[aria-label='Send']"),
     ])
     if not send_btn:
-        return "failed_no_send", "DM filled, but Send button was not found."
-
-    # LinkedIn's contenteditable editor often keeps Send disabled after .fill(); type to trigger React events.
-    if send_btn.is_disabled():
-        body_box.click(timeout=3000)
-        page.keyboard.press("Control+A")
-        page.keyboard.press("Backspace")
-        page.keyboard.type(dm_text, delay=6)
-        page.wait_for_timeout(500)
+        return "failed_no_send", f"DM filled, but Send button was not found (URL={page.url})."
 
     if send_btn.is_disabled():
         return "failed_send_disabled", "Follow-up Send button remained disabled after typing."
