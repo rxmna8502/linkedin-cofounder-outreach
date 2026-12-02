@@ -178,8 +178,16 @@ def _find_message_box_anywhere(page: Page) -> tuple[Page | Frame, Locator] | tup
 
 
 def _type_multiline_safely(page: Page, box: Locator, text: str) -> None:
-    """Type multiline text using Shift+Enter so LinkedIn Enter-to-Send never fires mid-message."""
-    box.click(timeout=3000)
+    """Focus and type multiline text using Shift+Enter (bypassing LinkedIn placeholder overlays)."""
+    try:
+        box.scroll_into_view_if_needed(timeout=2000)
+    except Exception:
+        pass
+    try:
+        box.focus(timeout=2000)
+    except Exception:
+        pass
+    box.click(force=True, timeout=3000)
     page.keyboard.press("Control+A")
     page.keyboard.press("Backspace")
     lines = text.split("\n")

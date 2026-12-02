@@ -926,11 +926,15 @@ def send_inmail_request(page: Page, subject: str, body: str, dry_run: bool = Fal
 
     if subject_box:
         subject_box.fill(subject)
-    body_box.click(timeout=3000)
+    try:
+        body_box.focus(timeout=2000)
+    except Exception:
+        pass
+    body_box.click(force=True, timeout=3000)
     try:
         body_box.fill(body)
     except Exception:
-        page.keyboard.type(body, delay=8)
+        page.keyboard.insert_text(body)
     page.wait_for_timeout(500)
 
     if dry_run:
