@@ -265,9 +265,11 @@ def send_followup_dm(page: Page, dm_text: str, dry_run: bool = False) -> tuple[s
 
     # Scope event check to the active conversation container, not unrelated overlays.
     convo = active_page.locator("div.msg-overlay-conversation-bubble:visible, div.msg-s-message-list-container:visible").last
+    before_events = 0
     if convo.count() > 0:
         existing_events = convo.locator("div.msg-s-message-list__event, li.msg-s-message-list__event")
-        if existing_events.count() > 1:
+        before_events = existing_events.count()
+        if before_events > 1:
             return "already_messaged", "Conversation already has messages; skipping to avoid double-texting."
 
     _type_multiline_safely(active_page, body_box, dm_text)
@@ -276,23 +278,70 @@ def send_followup_dm(page: Page, dm_text: str, dry_run: bool = False) -> tuple[s
     if dry_run:
         return "dry_run", "Dry run: Follow-up DM filled without clicking Send."
 
-    send_btn = _first_visible([
+    form_scope = body_box.locator("xpath=ancestor::form[1]")
+    send_candidates = [
         body_root.locator("button.msg-form__send-button"),
+        body_root.locator("button.msg-form__send-btn"),
         body_root.locator("aside#msg-overlay button[type='submit']"),
-        body_root.locator("aside#msg-overlay button:has-text('Send')"),
+        body_root.locator("aside#msg-overlay button[aria-label*='Send' i]"),
         body_root.locator("div[role='dialog']").get_by_role("button", name="Send", exact=True),
-        body_root.locator("button[type='submit']:has-text('Send')"),
         body_root.locator("button[aria-label='Send']"),
+        body_root.locator("button[aria-label='Send message']"),
         body_root.get_by_role("button", name="Send", exact=True),
-    ])
-    if not send_btn:
-        return "failed_no_send", f"DM filled, but Send button was not found (URL={active_page.url})."
+    ]
+    if form_scope.count() > 0:
+        send_candidates = [
+            form_scope.locator("button.msg-form__send-button"),
+            form_scope.locator("button.msg-form__send-btn"),
+            form_scope.locator("button[type='submit']"),
+            form_scope.locator("button[aria-label*='Send' i]"),
+            form_scope.get_by_role("button", name="Send", exact=True),
+        ] + send_candidates
 
-    if send_btn.is_disabled():
-        return "failed_send_disabled", "Follow-up Send button remained disabled after typing."
-
-    send_btn.click(timeout=5000)
-    active_page.wait_for_timeout(1500)
+    send_btn = _first_visible(send_candidates)
+    if send_btn:
+        if send_btn.is_disabled():
+            return "failed_send_disabled", "Follow-up Send button remained disabled after typing."
+        send_btn.click(timeout=5000)
+        active_page.wait_for_timeout(1500)
+    else:
+        # LinkedIn's "Press Enter to Send" mode hides the Send button completely.
+        try:
+            body_box.focus(timeout=2000)
+        except Exception:
+            pass
+        active_page.keyboard.press("Enter")
+        sent_ok = False
+        for _ in range(8):
+            active_page.wait_for_timeout(300)
+            try:
+                remaining_txt = (body_box.inner_text() or "").strip()
+            except Exception:
+                remaining_txt = ""
+            after_events = (
+                convo.locator("div.msg-s-message-list__event, li.msg-s-message-list__event").count()
+                if convo.count() > 0
+                else 0
+            )
+            if remaining_txt == "" or after_events > before_events:
+                sent_ok = True
+                break
+        if not sent_ok:
+            btns_diag = []
+            try:
+                btns_diag = body_box.evaluate("""el => {
+                  const scope = el.closest('form') || el.closest('.msg-overlay-conversation-bubble') || document.querySelector('aside#msg-overlay') || document.body;
+                  return Array.from(scope.querySelectorAll('button')).slice(0, 12).map(b => ({
+                    text: (b.innerText || '').trim().slice(0, 30),
+                    aria: b.getAttribute('aria-label') || '',
+                    type: b.getAttribute('type') || '',
+                    cls: (b.className || '').toString().slice(0, 40),
+                    vis: b.offsetWidth + 'x' + b.offsetHeight
+                  }));
+                }""")
+            except Exception:
+                pass
+            return "failed_no_send", f"DM filled, no Send button found & Enter did not clear box (URL={active_page.url}) | Buttons={btns_diag}"
 
     if active_page != page:
         try:
