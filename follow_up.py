@@ -154,7 +154,12 @@ def main() -> int:
                     print("  Status: Still pending / not 1st-degree yet. Skipping.")
                     continue
 
-                dm_text = generate_followup_dm(config, name, headline)
+                dm_text = generate_followup_dm(
+                    config,
+                    name,
+                    headline,
+                    matched_skills_csv=row.get("matched_skills", ""),
+                )
                 copy_to_clipboard(dm_text)
                 print(f"  Accepted! Sending follow-up DM:\n  ---\n  {dm_text}\n  ---")
 
