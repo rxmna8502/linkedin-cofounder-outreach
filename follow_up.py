@@ -264,10 +264,10 @@ def send_followup_dm(page: Page, dm_text: str, dry_run: bool = False) -> tuple[s
         body_root.locator("button.msg-form__send-button"),
         body_root.locator("aside#msg-overlay button[type='submit']"),
         body_root.locator("aside#msg-overlay button:has-text('Send')"),
-        body_root.locator("div[role='dialog'] button:text-is('Send')"),
+        body_root.locator("div[role='dialog']").get_by_role("button", name="Send", exact=True),
         body_root.locator("button[type='submit']:has-text('Send')"),
         body_root.locator("button[aria-label='Send']"),
-        body_root.locator("button:text-is('Send')"),
+        body_root.get_by_role("button", name="Send", exact=True),
     ])
     if not send_btn:
         return "failed_no_send", f"DM filled, but Send button was not found (URL={active_page.url})."
