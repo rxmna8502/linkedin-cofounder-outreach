@@ -927,10 +927,13 @@ def send_inmail_request(page: Page, subject: str, body: str, dry_run: bool = Fal
     if subject_box:
         subject_box.fill(subject)
     try:
+        body_box.click(force=True, timeout=3000)
+    except Exception:
+        pass
+    try:
         body_box.focus(timeout=2000)
     except Exception:
         pass
-    body_box.click(force=True, timeout=3000)
     try:
         body_box.fill(body)
     except Exception:

@@ -184,10 +184,18 @@ def _type_multiline_safely(page: Page, box: Locator, text: str) -> None:
     except Exception:
         pass
     try:
+        box.click(force=True, timeout=3000)
+    except Exception:
+        pass
+    # Always call focus() AFTER force-click so an overlapping placeholder div cannot steal focus.
+    try:
         box.focus(timeout=2000)
     except Exception:
         pass
-    box.click(force=True, timeout=3000)
+    try:
+        box.evaluate("el => el.focus()")
+    except Exception:
+        pass
     page.keyboard.press("Control+A")
     page.keyboard.press("Backspace")
     lines = text.split("\n")
