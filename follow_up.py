@@ -7,7 +7,7 @@ import csv
 import sys
 import time
 
-from playwright.sync_api import Error as PlaywrightError, Locator, Page, sync_playwright
+from playwright.sync_api import Error as PlaywrightError, Frame, Locator, Page, sync_playwright
 
 from matcher import generate_followup_dm
 from outreach import (
@@ -50,7 +50,16 @@ def is_first_degree_connection(page: Page) -> bool:
     () => {
       const main = document.querySelector('main') || document.body;
       const h1 = main.querySelector('h1');
-      const card = (h1 && (h1.closest('section') || h1.parentElement?.parentElement)) || main;
+      let card = h1 ? h1.parentElement : null;
+      while (card && card !== main) {
+        if (card.querySelector('button, a') && card.querySelectorAll('h2').length <= 1) {
+          const sec = card.closest('section');
+          if (sec && main.contains(sec) && sec.querySelector('h1') === h1) card = sec;
+          break;
+        }
+        card = card.parentElement;
+      }
+      if (!card || card === main) card = main.querySelector('section') || main;
       const txt = (card.innerText || '');
       if (/\\bPending\\b/i.test(txt)) return false;
       return /\\b1st\\b/.test(txt);
@@ -78,16 +87,94 @@ def _close_open_chat_overlays(page: Page) -> None:
         pass
 
 
-def _find_profile_message_button(page: Page) -> Locator | None:
-    """Locate the Message button/link in the profile's top card."""
-    h1_sec = page.locator("main section").filter(has=page.locator("h1")).first
-    top_card = h1_sec if h1_sec.count() > 0 else page.locator("main").first
-    return _first_visible([
-        top_card.locator("button[aria-label*='Message' i]"),
-        top_card.locator("a[aria-label*='Message' i]"),
-        top_card.locator("button:has-text('Message')"),
-        top_card.locator("a:has-text('Message')"),
-    ])
+def _click_top_card_message_button(page: Page) -> dict:
+    """Walk from h1 to the profile top card and click its Message button/link."""
+    js = """
+    () => {
+      const main = document.querySelector('main') || document.body;
+      const h1 = main.querySelector('h1');
+      let card = h1 ? h1.parentElement : null;
+      while (card && card !== main) {
+        const hasAction = card.querySelector("button, a[href*='/messaging/']");
+        if (hasAction && card.querySelectorAll('h2').length <= 1) {
+          const sec = card.closest('section');
+          if (sec && main.contains(sec) && sec.querySelector('h1') === h1) card = sec;
+          break;
+        }
+        card = card.parentElement;
+      }
+      if (!card || card === main) card = main.querySelector('section') || main;
+
+      const isVisible = (el) => {
+        if (!el) return false;
+        const st = window.getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden') return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      };
+
+      const describe = (el) => ({
+        tag: el.tagName,
+        text: (el.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 60),
+        aria: el.getAttribute('aria-label') || '',
+        href: el.getAttribute('href') || '',
+      });
+
+      const controls = Array.from(card.querySelectorAll('button, a')).filter(isVisible);
+      const visibleControls = controls.map(describe);
+
+      const msg = controls.find(el => {
+        const t = (el.innerText || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+        const a = (el.getAttribute('aria-label') || '').toLowerCase();
+        const h = (el.getAttribute('href') || '').toLowerCase();
+        return (
+          t === 'message' ||
+          a.startsWith('message ') ||
+          a === 'message' ||
+          h.includes('/messaging/')
+        );
+      });
+
+      if (!msg) {
+        return { clicked: false, visibleControls };
+      }
+      msg.scrollIntoView({ block: 'center' });
+      msg.click();
+      return { clicked: true, target: describe(msg), visibleControls };
+    }
+    """
+    return page.evaluate(js)
+
+
+def _find_message_box_anywhere(page: Page) -> tuple[Page | Frame, Locator] | tuple[None, None]:
+    """Search main page and all frames for a visible LinkedIn message composer."""
+    selectors = [
+        "div.msg-form__contenteditable[contenteditable='true']",
+        "div.msg-form__contenteditable",
+        "div[aria-label*='Write a message' i][contenteditable='true']",
+        "div[aria-label*='Write a message' i]",
+        "aside#msg-overlay [contenteditable='true']",
+        "aside#msg-overlay [role='textbox']",
+        "div[role='dialog'] [contenteditable='true']",
+        "div[role='dialog'] [role='textbox']",
+        "main [contenteditable='true']",
+        "div[contenteditable='true'][role='textbox']",
+        "textarea[name='message']",
+        "[contenteditable='true']:not([aria-label*='Search' i])",
+    ]
+    roots: list[Page | Frame] = [page] + [f for f in page.frames if f != page.main_frame]
+    for root in roots:
+        for sel in selectors:
+            loc = root.locator(sel)
+            try:
+                cnt = loc.count()
+                for i in range(cnt):
+                    item = loc.nth(i)
+                    if item.is_visible():
+                        return root, item
+            except Exception:
+                continue
+    return None, None
 
 
 def _type_multiline_safely(page: Page, box: Locator, text: str) -> None:
@@ -101,7 +188,6 @@ def _type_multiline_safely(page: Page, box: Locator, text: str) -> None:
             page.keyboard.insert_text(line)
         if idx < len(lines) - 1:
             page.keyboard.press("Shift+Enter")
-    # Trigger a keyup event so LinkedIn's composer enables the Send button.
     page.keyboard.type(" ", delay=10)
     page.keyboard.press("Backspace")
 
@@ -110,61 +196,94 @@ def send_followup_dm(page: Page, dm_text: str, dry_run: bool = False) -> tuple[s
     """Open the profile's Message box and send a follow-up DM if no reply/DM was already sent."""
     _close_open_chat_overlays(page)
 
-    msg_btn = _find_profile_message_button(page)
-    if not msg_btn:
-        return "not_connected_or_no_msg", "Message button not available."
+    pages_before = len(page.context.pages)
+    click_info = _click_top_card_message_button(page)
+    if not click_info.get("clicked"):
+        return "not_connected_or_no_msg", f"Message button not found. Top controls={click_info.get('visibleControls')}"
 
-    msg_btn.click(timeout=5000)
-
-    # Wait up to 5s for the message box to appear (in overlay, dialog, or /messaging/ page).
+    active_page = page
     body_box = None
-    deadline = time.monotonic() + 5.0
+    body_root = None
+
+    deadline = time.monotonic() + 6.0
     while time.monotonic() < deadline:
-        body_box = _first_visible([
-            page.locator("div.msg-form__contenteditable[contenteditable='true']"),
-            page.locator("div.msg-form__contenteditable"),
-            page.locator("div[aria-label*='Write a message' i][contenteditable='true']"),
-            page.locator("aside#msg-overlay div[role='textbox']"),
-            page.locator("div[role='dialog'] div[role='textbox']"),
-            page.locator("div[role='textbox'][contenteditable='true']"),
-            page.locator("textarea[name='message']"),
-        ])
+        if len(page.context.pages) > pages_before:
+            active_page = page.context.pages[-1]
+        body_root, body_box = _find_message_box_anywhere(active_page)
         if body_box:
             break
-        page.wait_for_timeout(250)
+        page.wait_for_timeout(300)
 
-    if not body_box:
-        return "failed_no_msg_box", f"Could not find message input box (URL={page.url})."
+    # Fallback: if Message was an <a href="/messaging/..."> link that didn't open an overlay, navigate directly.
+    href = (click_info.get("target") or {}).get("href", "")
+    if not body_box and "/messaging/" in href:
+        full_url = href if href.startswith("http") else f"https://www.linkedin.com{href}"
+        goto_safe(active_page, full_url, wait_selector="[contenteditable='true'], textarea")
+        deadline2 = time.monotonic() + 5.0
+        while time.monotonic() < deadline2:
+            body_root, body_box = _find_message_box_anywhere(active_page)
+            if body_box:
+                break
+            active_page.wait_for_timeout(300)
+
+    if not body_box or body_root is None:
+        diag = {}
+        try:
+            diag = active_page.evaluate("""
+            () => ({
+              url: location.href,
+              frames: window.frames.length,
+              editables: Array.from(document.querySelectorAll("[contenteditable], textarea, [role='textbox']")).slice(0, 10).map(e => ({
+                tag: e.tagName, ce: e.getAttribute('contenteditable'), role: e.getAttribute('role'),
+                aria: e.getAttribute('aria-label') || '', cls: (e.className || '').toString().slice(0, 50),
+                vis: e.offsetWidth + 'x' + e.offsetHeight
+              }))
+            })
+            """)
+        except Exception:
+            pass
+        return (
+            "failed_no_msg_box",
+            f"Could not find message input box. clicked={click_info.get('target')} | diag={diag}",
+        )
 
     # Scope event check to the active conversation container, not unrelated overlays.
-    convo = page.locator("div.msg-overlay-conversation-bubble:visible, div.msg-s-message-list-container:visible").last
+    convo = active_page.locator("div.msg-overlay-conversation-bubble:visible, div.msg-s-message-list-container:visible").last
     if convo.count() > 0:
         existing_events = convo.locator("div.msg-s-message-list__event, li.msg-s-message-list__event")
         if existing_events.count() > 1:
             return "already_messaged", "Conversation already has messages; skipping to avoid double-texting."
 
-    _type_multiline_safely(page, body_box, dm_text)
-    page.wait_for_timeout(500)
+    _type_multiline_safely(active_page, body_box, dm_text)
+    active_page.wait_for_timeout(500)
 
     if dry_run:
         return "dry_run", "Dry run: Follow-up DM filled without clicking Send."
 
     send_btn = _first_visible([
-        page.locator("button.msg-form__send-button"),
-        page.locator("aside#msg-overlay button[type='submit']"),
-        page.locator("aside#msg-overlay button:has-text('Send')"),
-        page.locator("div[role='dialog'] button:has-text('Send')"),
-        page.locator("button[type='submit']:has-text('Send')"),
-        page.locator("button[aria-label='Send']"),
+        body_root.locator("button.msg-form__send-button"),
+        body_root.locator("aside#msg-overlay button[type='submit']"),
+        body_root.locator("aside#msg-overlay button:has-text('Send')"),
+        body_root.locator("div[role='dialog'] button:text-is('Send')"),
+        body_root.locator("button[type='submit']:has-text('Send')"),
+        body_root.locator("button[aria-label='Send']"),
+        body_root.locator("button:text-is('Send')"),
     ])
     if not send_btn:
-        return "failed_no_send", f"DM filled, but Send button was not found (URL={page.url})."
+        return "failed_no_send", f"DM filled, but Send button was not found (URL={active_page.url})."
 
     if send_btn.is_disabled():
         return "failed_send_disabled", "Follow-up Send button remained disabled after typing."
 
     send_btn.click(timeout=5000)
-    page.wait_for_timeout(1500)
+    active_page.wait_for_timeout(1500)
+
+    if active_page != page:
+        try:
+            active_page.close()
+        except Exception:
+            pass
+
     return "followed_up", "Follow-up DM sent!"
 
 
