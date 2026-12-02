@@ -438,10 +438,11 @@ def generate_followup_dm(
 
     if row_skills:
         row_skills_str = _format_list(row_skills[:3])
+        extra_skills_str = _format_list(_dedup_skills_against_text(merged_skills, f"{context_text} {row_skills_str}", limit=3)) or skills_str
         middles = [
             f"I'm currently looking for a {role} internship—especially around {pitch}, with hands-on experience in {skills_str}.",
-            f"Since your work overlaps with {row_skills_str}, I'd love to explore a {role} internship where I can contribute with {skills_str}.",
-            f"I'm seeking a hands-on {role} internship right now and build projects using {skills_str} alongside {pitch}.",
+            f"Since your work overlaps with {row_skills_str}, I'd love to explore a {role} internship where I can contribute with {extra_skills_str}.",
+            f"I'm seeking a hands-on {role} internship right now, focusing on {pitch} using {skills_str}.",
         ]
     else:
         middles = [
