@@ -279,22 +279,22 @@ def send_followup_dm(page: Page, dm_text: str, dry_run: bool = False) -> tuple[s
         return "dry_run", "Dry run: Follow-up DM filled without clicking Send."
 
     form_scope = body_box.locator("xpath=ancestor::form[1]")
+    not_toggle = ":not(.msg-form__send-toggle):not([aria-expanded]):not([data-test-msg-ui-send-mode-toggle-presenter__button])"
     send_candidates = [
-        body_root.locator("button.msg-form__send-button"),
-        body_root.locator("button.msg-form__send-btn"),
-        body_root.locator("aside#msg-overlay button[type='submit']"),
-        body_root.locator("aside#msg-overlay button[aria-label*='Send' i]"),
-        body_root.locator("div[role='dialog']").get_by_role("button", name="Send", exact=True),
-        body_root.locator("button[aria-label='Send']"),
-        body_root.locator("button[aria-label='Send message']"),
+        body_root.locator(f"button.msg-form__send-button{not_toggle}"),
+        body_root.locator(f"button.msg-form__send-btn{not_toggle}"),
+        body_root.locator(f"div[role='dialog'] button[type='submit']{not_toggle}"),
+        body_root.locator(f"button[aria-label='Send']{not_toggle}"),
+        body_root.locator(f"button[aria-label='Send message']{not_toggle}"),
         body_root.get_by_role("button", name="Send", exact=True),
     ]
     if form_scope.count() > 0:
         send_candidates = [
-            form_scope.locator("button.msg-form__send-button"),
-            form_scope.locator("button.msg-form__send-btn"),
-            form_scope.locator("button[type='submit']"),
-            form_scope.locator("button[aria-label*='Send' i]"),
+            form_scope.locator(f"button.msg-form__send-button{not_toggle}"),
+            form_scope.locator(f"button.msg-form__send-btn{not_toggle}"),
+            form_scope.locator(f"button[type='submit']{not_toggle}"),
+            form_scope.locator(f"button[aria-label='Send']{not_toggle}"),
+            form_scope.locator(f"button[aria-label='Send message']{not_toggle}"),
             form_scope.get_by_role("button", name="Send", exact=True),
         ] + send_candidates
 
