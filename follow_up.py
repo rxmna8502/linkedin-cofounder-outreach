@@ -5,8 +5,9 @@ from __future__ import annotations
 import argparse
 import csv
 import sys
+import time
 
-from playwright.sync_api import Error as PlaywrightError, Page, sync_playwright
+from playwright.sync_api import Error as PlaywrightError, Locator, Page, sync_playwright
 
 from matcher import generate_followup_dm
 from outreach import (
@@ -61,38 +62,71 @@ def is_first_degree_connection(page: Page) -> bool:
         return False
 
 
-def send_followup_dm(page: Page, dm_text: str, dry_run: bool = False) -> tuple[str, str]:
-    """Open the profile's Message box and send a follow-up DM if no reply/DM was already sent."""
-    top_card = page.locator("main section").filter(has=page.locator("h1")).first
-    if top_card.count() == 0:
-        top_card = page.locator("main").first
+def _close_open_chat_overlays(page: Page) -> None:
+    """Close any already-open LinkedIn chat bubbles so we target the right recipient."""
+    close_btns = page.locator(
+        "aside#msg-overlay button[data-control-name='overlay.close_conversation_window'], "
+        "aside#msg-overlay button[aria-label*='Close your conversation' i]"
+    )
+    try:
+        for i in range(close_btns.count() - 1, -1, -1):
+            btn = close_btns.nth(i)
+            if btn.is_visible():
+                btn.click(timeout=2000)
+                page.wait_for_timeout(300)
+    except Exception:
+        pass
 
-    msg_btn = _first_visible([
+
+def _find_profile_message_button(page: Page) -> Locator | None:
+    """Locate the Message button/link in the profile's top card."""
+    h1_sec = page.locator("main section").filter(has=page.locator("h1")).first
+    top_card = h1_sec if h1_sec.count() > 0 else page.locator("main").first
+    return _first_visible([
         top_card.locator("button[aria-label*='Message' i]"),
         top_card.locator("a[aria-label*='Message' i]"),
         top_card.locator("button:has-text('Message')"),
         top_card.locator("a:has-text('Message')"),
     ])
+
+
+def send_followup_dm(page: Page, dm_text: str, dry_run: bool = False) -> tuple[str, str]:
+    """Open the profile's Message box and send a follow-up DM if no reply/DM was already sent."""
+    _close_open_chat_overlays(page)
+
+    msg_btn = _find_profile_message_button(page)
     if not msg_btn:
         return "not_connected_or_no_msg", "Message button not available."
 
     msg_btn.click(timeout=5000)
-    page.wait_for_timeout(1500)
 
-    # Check if an earlier DM conversation already exists beyond the initial invite note.
-    existing_events = page.locator("div.msg-s-message-list__event, li.msg-s-message-list__event")
-    if existing_events.count() > 1:
-        return "already_messaged", "Conversation already has messages; skipping to avoid double-texting."
+    # Wait up to 5s for the message box to appear (in overlay or /messaging/ page).
+    body_box = None
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        body_box = _first_visible([
+            page.locator("div.msg-form__contenteditable[contenteditable='true']"),
+            page.locator("div.msg-form__contenteditable"),
+            page.locator("aside#msg-overlay div[role='textbox']"),
+            page.locator("div[role='textbox'][contenteditable='true']"),
+            page.locator("textarea[name='message']"),
+        ])
+        if body_box:
+            break
+        page.wait_for_timeout(250)
 
-    body_box = _first_visible([
-        page.locator("div.msg-form__contenteditable[contenteditable='true']"),
-        page.locator("div[role='textbox'][contenteditable='true']"),
-        page.locator("textarea[name='message']"),
-    ])
     if not body_box:
-        return "failed_no_msg_box", "Could not find the LinkedIn message input box."
+        return "failed_no_msg_box", f"Could not find message input box (URL={page.url})."
+
+    # Scope event check to the active conversation container, not unrelated overlays.
+    convo = page.locator("div.msg-overlay-conversation-bubble:visible, div.msg-s-message-list-container:visible").last
+    if convo.count() > 0:
+        existing_events = convo.locator("div.msg-s-message-list__event, li.msg-s-message-list__event")
+        if existing_events.count() > 1:
+            return "already_messaged", "Conversation already has messages; skipping to avoid double-texting."
 
     body_box.click(timeout=3000)
+    page.wait_for_timeout(200)
     try:
         body_box.fill(dm_text)
     except Exception:
@@ -104,10 +138,24 @@ def send_followup_dm(page: Page, dm_text: str, dry_run: bool = False) -> tuple[s
 
     send_btn = _first_visible([
         page.locator("button.msg-form__send-button"),
+        page.locator("aside#msg-overlay button[type='submit']"),
+        page.locator("aside#msg-overlay button:has-text('Send')"),
         page.locator("button[type='submit']:has-text('Send')"),
+        page.locator("button[aria-label='Send']"),
     ])
-    if not send_btn or send_btn.is_disabled():
-        return "failed_send_disabled", "Follow-up Send button unavailable or disabled."
+    if not send_btn:
+        return "failed_no_send", "DM filled, but Send button was not found."
+
+    # LinkedIn's contenteditable editor often keeps Send disabled after .fill(); type to trigger React events.
+    if send_btn.is_disabled():
+        body_box.click(timeout=3000)
+        page.keyboard.press("Control+A")
+        page.keyboard.press("Backspace")
+        page.keyboard.type(dm_text, delay=6)
+        page.wait_for_timeout(500)
+
+    if send_btn.is_disabled():
+        return "failed_send_disabled", "Follow-up Send button remained disabled after typing."
 
     send_btn.click(timeout=5000)
     page.wait_for_timeout(1500)
