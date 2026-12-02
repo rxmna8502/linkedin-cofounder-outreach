@@ -73,6 +73,21 @@ def _strip_emojis(text: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
+GENERIC_COMPANY_NAMES = frozenset({
+    "stealth startup",
+    "stealth",
+    "stealth mode",
+    "stealth company",
+    "stealth ai",
+    "startup",
+    "ai startup",
+    "tech startup",
+    "saas startup",
+    "my startup",
+    "a startup",
+})
+
+
 def extract_company_name(headline: str, experience_text: str = "") -> str:
     """Best-effort extraction of the founder's startup/company name."""
     for source in (headline, experience_text):
@@ -93,7 +108,7 @@ def extract_company_name(headline: str, experience_text: str = "") -> str:
                 company = re.sub(r"\b(?:Pvt|Ltd|Inc|LLC)\.?$", "", company, flags=re.IGNORECASE).strip(" .,-")
                 if (
                     2 <= len(company) <= 28
-                    and company.lower() not in ("stealth startup", "stealth", "startup")
+                    and company.lower() not in GENERIC_COMPANY_NAMES
                     and not company.lower().startswith("ex-")
                 ):
                     return company
@@ -270,13 +285,21 @@ def score_profile(config: dict, profile_data: dict[str, str]) -> MatchResult:
 
 
 def _format_list(items: list[str]) -> str:
-    if not items:
+    formatted = ["LLMs" if item.strip().upper() == "LLM" else item for item in items]
+    if not formatted:
         return ""
-    if len(items) == 1:
-        return items[0]
-    if len(items) == 2:
-        return f"{items[0]} and {items[1]}"
-    return f"{', '.join(items[:-1])}, and {items[-1]}"
+    if len(formatted) == 1:
+        return formatted[0]
+    if len(formatted) == 2:
+        return f"{formatted[0]} and {formatted[1]}"
+    return f"{', '.join(formatted[:-1])}, and {formatted[-1]}"
+
+
+def _dedup_skills_against_text(skills: list[str], text: str, limit: int = 3) -> list[str]:
+    """Filter out skills already mentioned in text so prose never repeats e.g. 'AI ... using AI'."""
+    lower = text.lower()
+    filtered = [s for s in skills if not _contains_term(lower, s)]
+    return filtered[:limit] if filtered else skills[:limit]
 
 
 def generate_custom_note(config: dict, full_name: str, match: MatchResult) -> str:
@@ -364,18 +387,23 @@ def generate_followup_dm(config: dict, full_name: str, headline: str = "") -> st
     role = config.get("internship_role", "Software & AI Engineering").strip()
     pitch = config.get("value_pitch", "building end-to-end AI and full-stack web apps").strip()
     company = extract_company_name(headline)
-    skills = [s.strip() for s in config.get("skills", []) if s.strip()][:4]
-    skills_str = _format_list(skills) or "Python, AI, and full-stack development"
+    all_skills = [s.strip() for s in config.get("skills", []) if s.strip()]
+    skills = _dedup_skills_against_text(all_skills, pitch, limit=4)
+    skills_str = _format_list(skills) or "Python and full-stack development"
 
     portfolio = config.get("portfolio_url", "").strip()
     resume = config.get("resume_link", "").strip()
     your_name = config.get("your_name", "").strip()
 
+    intro = (
+        f"I've been following what you're doing at {company} and wanted to follow up properly."
+        if company
+        else "I've been following your work on LinkedIn and wanted to follow up properly."
+    )
     lines = [
         f"Hi {first_name}, thanks for connecting!",
         "",
-        f"I've been following what you're doing{' at ' + company if company else ''} and wanted to follow up properly. "
-        f"I'm currently looking for a {role} internship where I can contribute immediately—specifically {pitch} using {skills_str}.",
+        f"{intro} I'm currently looking for a {role} internship where I can contribute immediately—specifically {pitch} using {skills_str}.",
     ]
 
     links: list[str] = []
@@ -402,25 +430,26 @@ def generate_inmail(config: dict, full_name: str, match: MatchResult) -> tuple[s
     first_name = (full_name.strip().split() or ["there"])[0]
     role = config.get("internship_role", "Software & AI Engineering").strip()
     pitch = config.get("value_pitch", "building end-to-end AI and full-stack web apps").strip()
-    skills = match.matched_skills[:4] if match.matched_skills else config.get("skills", [])[:4]
-    skills_str = _format_list(skills) or "Python, AI, and full-stack development"
+    pool = match.matched_skills or [s.strip() for s in config.get("skills", []) if s.strip()]
+    skills = _dedup_skills_against_text(pool, pitch, limit=4)
+    skills_str = _format_list(skills) or "Python and full-stack development"
 
     company = match.company_name
-    subject = f"{role} Internship — {company}" if company else f"{role} Internship Inquiry"
+    subject = f"{role} Internship - {company}" if company else f"{role} Internship Inquiry"
     subject = subject[:80]
 
     portfolio = config.get("portfolio_url", "").strip()
     resume = config.get("resume_link", "").strip()
     your_name = config.get("your_name", "").strip()
 
+    detail = match.focus_phrase or match.product_topic
     opener = f"Hi {first_name},"
-    context = (
-        f"I came across your work at {company}"
-        + (f" ({match.focus_phrase or match.product_topic})" if (match.focus_phrase or match.product_topic) else "")
-        + " and wanted to reach out directly."
-        if company
-        else "I came across your recent LinkedIn posts and wanted to reach out directly."
-    )
+    if company and detail:
+        context = f"I came across your work at {company} on {detail} and wanted to reach out directly."
+    elif company:
+        context = f"I came across your work at {company} and wanted to reach out directly."
+    else:
+        context = "I came across your recent LinkedIn posts and wanted to reach out directly."
     body_parts = [
         opener,
         "",
