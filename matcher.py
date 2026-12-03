@@ -295,72 +295,78 @@ def _format_list(items: list[str]) -> str:
     return f"{', '.join(formatted[:-1])}, and {formatted[-1]}"
 
 
+def _clean_first_name(full_name: str) -> str:
+    """Extract first name and normalize ALL-CAPS names like SUMIT -> Sumit."""
+    first = (full_name.strip().split() or ["there"])[0]
+    if first.isupper() and len(first) > 1:
+        return first.capitalize()
+    return first
+
+
 def _dedup_skills_against_text(skills: list[str], text: str, limit: int = 3) -> list[str]:
-    """Filter out skills already mentioned in text so prose never repeats e.g. 'AI ... using AI'."""
+    """Filter out skills already mentioned in text so prose never repeats e.g. 'AI ... with AI'."""
     lower = text.lower()
-    filtered = [s for s in skills if not _contains_term(lower, s)]
+    filtered = [
+        s for s in skills
+        if not _contains_term(lower, s) and not _contains_term(lower, f"{s}s")
+    ]
     return filtered[:limit] if filtered else skills[:limit]
 
 
 def generate_custom_note(config: dict, full_name: str, match: MatchResult) -> str:
-    """Build a detailed, grammatically clean <=300-char connection note tailored to the founder."""
-    first_name = (full_name.strip().split() or ["there"])[0]
+    """Build a natural, human-sounding <=300-char connection note tailored to the founder."""
+    first_name = _clean_first_name(full_name)
     role = config.get("internship_role", "Software & AI Engineering").strip()
-    pitch = config.get("value_pitch", "building end-to-end AI and full-stack web apps").strip()
+    pitch = config.get("value_pitch", "building AI tools and full-stack web apps").strip()
 
-    chosen_skills = match.matched_skills[:3] if match.matched_skills else config.get("skills", [])[:3]
+    cfg_skills = [s.strip() for s in config.get("skills", []) if s.strip()]
+    merged = list(dict.fromkeys(match.matched_skills + cfg_skills))
     company = match.company_name
     focus = match.focus_phrase
     product = match.product_topic
 
-    context_text = f"{focus} {product} {pitch}".lower()
-    if context_text.strip():
-        deduped = [s for s in chosen_skills if s.lower() not in context_text]
-        if deduped:
-            chosen_skills = deduped
-        else:
-            chosen_skills = [s for s in config.get("skills", []) if s.lower() not in context_text][:2] or chosen_skills
-
+    context_text = f"{focus} {product} {pitch}".strip()
+    chosen_skills = _dedup_skills_against_text(merged, context_text, limit=3)
     skills_str = _format_list(chosen_skills) or "Python and full-stack development"
-    pitch_with_skills = pitch if skills_str.lower() in pitch.lower() else f"{pitch} using {skills_str}"
+    pitch_with_skills = pitch if skills_str.lower() in pitch.lower() else f"{pitch} with {skills_str}"
 
-    non_dup_domains = [d for d in match.matched_domains if d.lower() not in skills_str.lower() and d.lower() not in context_text]
-    topic = non_dup_domains[0] if non_dup_domains else (match.matched_domains[0] if match.matched_domains else "tech startups")
+    non_dup_domains = [d for d in match.matched_domains if d.lower() not in skills_str.lower() and d.lower() not in context_text.lower()]
+    topic = non_dup_domains[0] if non_dup_domains else (match.matched_domains[0] if match.matched_domains else "early-stage tech")
     is_hiring = any(k in match.hiring_signals for k in ("hiring", "we're hiring", "intern", "internship", "looking for"))
 
     candidates: list[str] = []
 
     if company and focus:
         candidates.extend([
-            f"Hi {first_name}, really impressed by how {company} is {focus}. I'm seeking a {role} internship where I can contribute with {skills_str}—happy to share my resume and projects if you're open to a quick chat!",
-            f"Hi {first_name}, loved seeing how {company} is {focus}! I'm looking for a {role} internship focused on {pitch_with_skills}. Would love to connect and share my work!",
+            f"Hi {first_name}, saw what your team at {company} is doing around {focus}. I'm looking for a {role} internship and work with {skills_str}. Happy to share my projects if you're open to connecting.",
+            f"Hi {first_name}, noticed {company} is {focus}. I'm currently looking for a {role} internship focused on {pitch_with_skills}. Would love to connect.",
         ])
     elif company and product:
         candidates.extend([
-            f"Hi {first_name}, {company}'s work on {product} caught my eye! I'm seeking a {role} internship and have hands-on experience {pitch_with_skills}. Happy to share my projects if you're open to connecting!",
-            f"Hi {first_name}, came across {company} and your focus on {product}. I'm looking for a {role} internship where I can add value with {skills_str}. Would love to connect and share my resume!",
+            f"Hi {first_name}, came across {company} and your work on {product}. I'm looking for a {role} internship and have been {pitch_with_skills}. Happy to share my work if you're open to connecting.",
+            f"Hi {first_name}, saw what you're building with {product} at {company}. I'm looking for a {role} internship and mostly work with {skills_str}. Would love to connect.",
         ])
     elif company:
         if is_hiring:
             candidates.append(
-                f"Hi {first_name}, noticed you're growing the team at {company}! I'm seeking a {role} internship and bring hands-on experience {pitch_with_skills}. Happy to share my resume and projects!"
+                f"Hi {first_name}, saw you're growing the team at {company}. I'm looking for a {role} internship and spend my time {pitch_with_skills}. Happy to share my resume if you're open to connecting."
             )
         candidates.extend([
-            f"Hi {first_name}, {company} looks super interesting! I'm seeking a {role} internship where I can contribute by {pitch_with_skills}. Happy to share my projects if you're open to a quick chat!",
-            f"Hi {first_name}, came across your work at {company} and wanted to connect. I'm looking for a {role} internship and bring hands-on {skills_str} experience—would love to share my resume and learn about your team!",
+            f"Hi {first_name}, came across {company} and wanted to connect. I'm looking for a {role} internship where I can help with {pitch_with_skills}. Happy to share my projects anytime.",
+            f"Hi {first_name}, been following what you're building at {company}. I'm looking for a {role} internship and work with {skills_str}. Would be great to connect.",
         ])
     elif focus:
         candidates.extend([
-            f"Hi {first_name}, loved seeing your work {focus}! I'm seeking a {role} internship focused on {pitch_with_skills}. Happy to share my resume and projects if you're open to connecting!",
+            f"Hi {first_name}, saw your work {focus} and wanted to connect. I'm looking for a {role} internship and spend my time {pitch_with_skills}. Happy to share my projects.",
         ])
     elif product:
         candidates.extend([
-            f"Hi {first_name}, your work around {product} stood out to me! I'm looking for a {role} internship and bring hands-on experience {pitch_with_skills}. Would love to connect and share my work!",
+            f"Hi {first_name}, came across your work on {product}. I'm looking for a {role} internship and have been {pitch_with_skills}. Would love to connect.",
         ])
     else:
         candidates.extend([
-            f"Hi {first_name}, great seeing your recent posts in {topic}! I'm looking for a {role} internship where I can contribute by {pitch_with_skills}. Happy to share my resume if you're open to connecting!",
-            f"Hi {first_name}, enjoyed following your updates around {topic}. I'm seeking a {role} internship and bring hands-on {skills_str} experience—would love to connect and share some of my projects!",
+            f"Hi {first_name}, saw your recent posts in {topic} and wanted to connect. I'm looking for a {role} internship and spend my time {pitch_with_skills}. Happy to share my resume.",
+            f"Hi {first_name}, been following your updates around {topic}. I'm looking for a {role} internship and work with {skills_str}. Would love to connect and share some of my work.",
         ])
 
     seed = int(hashlib.md5(full_name.encode("utf-8")).hexdigest(), 16)
@@ -370,10 +376,9 @@ def generate_custom_note(config: dict, full_name: str, match: MatchResult) -> st
         if len(option) <= MAX_NOTE_CHARS:
             return option
 
-    # Slightly tighter fallback if a company/product string was very long.
     compact_options = [
-        f"Hi {first_name}, {company + ' ' if company else ''}caught my eye{', especially ' + (product or focus) if (product or focus) else ''}! I'm seeking a {role} internship with {skills_str} experience—happy to share my resume and projects!",
-        f"Hi {first_name}, came across your work{' at ' + company if company else ''} and wanted to connect. I'm seeking a {role} internship with hands-on {skills_str} experience—happy to share my resume!",
+        f"Hi {first_name}, came across your work{' at ' + company if company else ''} on {product or focus or topic}. I'm looking for a {role} internship and work with {skills_str}. Would love to connect.",
+        f"Hi {first_name}, came across your work{' at ' + company if company else ''} and wanted to connect. I'm looking for a {role} internship with {skills_str} experience. Happy to share my resume.",
     ]
     for opt in compact_options:
         if len(opt) <= MAX_NOTE_CHARS:
@@ -387,16 +392,15 @@ def generate_followup_dm(
     headline: str = "",
     matched_skills_csv: str = "",
 ) -> str:
-    """Build a varied, personalized follow-up DM tailored to each founder and their matched skills."""
-    first_name = (full_name.strip().split() or ["there"])[0]
+    """Build a natural, varied follow-up DM tailored to each founder with zero AI cliches."""
+    first_name = _clean_first_name(full_name)
     role = config.get("internship_role", "Software & AI Engineering").strip()
-    pitch = config.get("value_pitch", "building end-to-end AI and full-stack web apps").strip()
+    pitch = config.get("value_pitch", "building AI tools and full-stack web apps").strip()
 
     company = extract_company_name(headline)
     focus = extract_focus_phrase(headline)
     product = extract_product_topic(headline, company)
 
-    # Prefer skills that actually matched this founder's profile, topped up with config skills.
     row_skills = [
         s.strip()
         for s in matched_skills_csv.split(",")
@@ -417,44 +421,44 @@ def generate_followup_dm(
 
     if company and focus:
         openers = [
-            f"Hi {first_name}, thanks for connecting! Seeing how {company} is {focus} really stood out to me.",
-            f"Hi {first_name}, appreciate the connection! Really like what your team at {company} is doing around {focus}.",
+            f"Hi {first_name}, thanks for accepting. I saw that {company} is {focus} and wanted to follow up.",
+            f"Hi {first_name}, appreciate you connecting. Been checking out what your team at {company} is doing around {focus}.",
         ]
     elif company and product:
         openers = [
-            f"Hi {first_name}, thanks for connecting! {company}'s focus on {product} caught my attention.",
-            f"Hi {first_name}, appreciate you accepting! Excited to follow what you're building with {product} at {company}.",
+            f"Hi {first_name}, thanks for connecting. Your work on {product} at {company} looked really interesting.",
+            f"Hi {first_name}, appreciate you accepting. Good to follow what you're building with {product} at {company}.",
         ]
     elif company:
         openers = [
-            f"Hi {first_name}, thanks for connecting! I've been checking out what you're building at {company}.",
-            f"Hi {first_name}, appreciate the connect! Really interesting to see the work coming out of {company}.",
+            f"Hi {first_name}, thanks for connecting. I've been checking out what you're building at {company}.",
+            f"Hi {first_name}, appreciate the connection. Interesting to see what your team is working on at {company}.",
         ]
     else:
         openers = [
-            f"Hi {first_name}, thanks for connecting! I've been enjoying your recent posts and startup work on LinkedIn.",
-            f"Hi {first_name}, appreciate you accepting! Great connecting with builders actively shipping in the startup space.",
+            f"Hi {first_name}, thanks for connecting. Enjoyed reading your recent posts on LinkedIn.",
+            f"Hi {first_name}, appreciate you accepting. Good to connect with founders actively building right now.",
         ]
 
     if row_skills:
         row_skills_str = _format_list(row_skills[:3])
         extra_skills_str = _format_list(_dedup_skills_against_text(merged_skills, f"{context_text} {row_skills_str}", limit=3)) or skills_str
         middles = [
-            f"I'm currently looking for a {role} internship—especially around {pitch}, with hands-on experience in {skills_str}.",
-            f"Since your work overlaps with {row_skills_str}, I'd love to explore a {role} internship where I can contribute with {extra_skills_str}.",
-            f"I'm seeking a hands-on {role} internship right now, focusing on {pitch} using {skills_str}.",
+            f"I'm currently looking for a {role} internship. Most of my recent work has been {pitch} with {skills_str}.",
+            f"Since you're working around {row_skills_str}, I'd love to explore a {role} internship where I can help with {extra_skills_str}.",
+            f"Right now I'm looking for a {role} internship and spend most of my time {pitch} using {skills_str}.",
         ]
     else:
         middles = [
-            f"I'm currently looking for a {role} internship where I can contribute immediately by {pitch} with {skills_str}.",
-            f"I'm exploring {role} internships right now and spend most of my time {pitch} using {skills_str}.",
-            f"Right now I'm seeking a {role} internship and bring practical experience in {skills_str}.",
+            f"I'm currently looking for a {role} internship and spend most of my time {pitch} using {skills_str}.",
+            f"Right now I'm looking for a {role} internship where I can contribute with {skills_str}.",
+            f"I'm exploring {role} internships at early-stage teams and build projects with {skills_str}.",
         ]
 
     closers = [
-        "If you're bringing on interns or have an upcoming project I could help with, I'd love to share my work or take on a small starter task!",
-        "Would you be open to a quick 10-minute chat if your team has any internship needs coming up?",
-        "If there's room for an intern who ships fast, I'd be glad to send over my resume and a couple of recent builds.",
+        "If your team has any internship openings or an upcoming project I could help with, I'd be glad to share my resume or take on a small starter task.",
+        "If you have room for an intern in the coming weeks, let me know and I'll send over my resume and a couple of projects.",
+        "Would you be open to a quick 10-minute chat if you're looking for extra engineering help?",
     ]
 
     opener = openers[seed % len(openers)]
@@ -465,7 +469,7 @@ def generate_followup_dm(
 
     links: list[str] = []
     if portfolio:
-        links.append(f"Portfolio/GitHub: {portfolio}")
+        links.append(f"GitHub / Portfolio: {portfolio}")
     if resume:
         links.append(f"Resume: {resume}")
     if links:
@@ -474,21 +478,22 @@ def generate_followup_dm(
 
     lines.extend(["", closer])
     if your_name:
-        lines.append(f"\nBest,\n{your_name}")
+        lines.append(f"\nThanks,\n{your_name}")
     return "\n".join(lines)
 
 
 def generate_inmail(config: dict, full_name: str, match: MatchResult) -> tuple[str, str]:
-    """Build a subject + body for LinkedIn Premium InMail to high-match Follow-only founders."""
-    first_name = (full_name.strip().split() or ["there"])[0]
+    """Build a natural, non-robotic subject + body for LinkedIn Premium InMail."""
+    first_name = _clean_first_name(full_name)
     role = config.get("internship_role", "Software & AI Engineering").strip()
-    pitch = config.get("value_pitch", "building end-to-end AI and full-stack web apps").strip()
-    pool = match.matched_skills or [s.strip() for s in config.get("skills", []) if s.strip()]
-    skills = _dedup_skills_against_text(pool, pitch, limit=4)
+    pitch = config.get("value_pitch", "building AI tools and full-stack web apps").strip()
+    cfg_skills = [s.strip() for s in config.get("skills", []) if s.strip()]
+    pool = list(dict.fromkeys(match.matched_skills + cfg_skills))
+    skills = _dedup_skills_against_text(pool, pitch, limit=3)
     skills_str = _format_list(skills) or "Python and full-stack development"
 
     company = match.company_name
-    subject = f"{role} Internship - {company}" if company else f"{role} Internship Inquiry"
+    subject = f"{role} Internship - {company}" if company else f"{role} Internship"
     subject = subject[:80]
 
     portfolio = config.get("portfolio_url", "").strip()
@@ -498,27 +503,28 @@ def generate_inmail(config: dict, full_name: str, match: MatchResult) -> tuple[s
     detail = match.focus_phrase or match.product_topic
     opener = f"Hi {first_name},"
     if company and detail:
-        context = f"I came across your work at {company} on {detail} and wanted to reach out directly."
+        context = f"I saw your recent posts and what you're working on at {company} around {detail}."
     elif company:
-        context = f"I came across your work at {company} and wanted to reach out directly."
+        context = f"I saw your recent posts and what you're building at {company}."
     else:
-        context = "I came across your recent LinkedIn posts and wanted to reach out directly."
+        context = "I saw your recent posts on LinkedIn and wanted to reach out."
+
     body_parts = [
         opener,
         "",
-        f"{context} I'm looking for a {role} internship where I can contribute hands-on—especially {pitch} with {skills_str}.",
+        f"{context} I'm currently looking for a {role} internship, and most of my work has been {pitch} using {skills_str}.",
     ]
     if portfolio or resume:
         body_parts.append("")
         if portfolio:
-            body_parts.append(f"Portfolio/GitHub: {portfolio}")
+            body_parts.append(f"GitHub / Portfolio: {portfolio}")
         if resume:
             body_parts.append(f"Resume: {resume}")
     body_parts.extend([
         "",
-        "If you're open to an energetic intern who ships fast, I'd love to share more or take on a small sample task!",
+        "If your team has any open internship spots or upcoming projects I could help with, I'd be glad to send my resume or take on a small starter task.",
     ])
     if your_name:
-        body_parts.append(f"\nBest,\n{your_name}")
+        body_parts.append(f"\nThanks,\n{your_name}")
 
     return subject, "\n".join(body_parts)
