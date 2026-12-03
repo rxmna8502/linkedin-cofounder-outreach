@@ -922,25 +922,59 @@ def send_connection_request(page: Page, note: str, dry_run: bool = False) -> tup
 
 def send_inmail_request(page: Page, subject: str, body: str, dry_run: bool = False) -> tuple[str, str]:
     """Fallback for high-match Follow-only founders using LinkedIn Premium InMail."""
-    top_card = page.locator("main section").filter(has=page.locator("h1")).first
-    if top_card.count() == 0:
-        top_card = page.locator("main").first
-
-    msg_btn = _first_visible([
-        top_card.locator("button[aria-label*='Message' i]"),
-        top_card.locator("a[aria-label*='Message' i]"),
-        top_card.locator("button:has-text('Message')"),
-        top_card.locator("a:has-text('Message')"),
-    ])
-    if not msg_btn:
+    # Walk from h1 to the real profile top card (handles both <section> and <div> layouts).
+    click_info = page.evaluate("""
+    () => {
+      const main = document.querySelector('main') || document.body;
+      const h1 = main.querySelector('h1');
+      let card = h1 ? h1.parentElement : null;
+      while (card && card !== main) {
+        const hasAction = card.querySelector("button, a[href*='/messaging/']");
+        if (hasAction && card.querySelectorAll('h2').length <= 1) {
+          const sec = card.closest('section');
+          if (sec && main.contains(sec) && sec.querySelector('h1') === h1) card = sec;
+          break;
+        }
+        card = card.parentElement;
+      }
+      if (!card || card === main) card = main.querySelector('section') || main;
+      const isVis = (el) => {
+        const st = window.getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden') return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      };
+      const controls = Array.from(card.querySelectorAll('button, a')).filter(isVis);
+      const msg = controls.find(el => {
+        const t = (el.innerText || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+        const a = (el.getAttribute('aria-label') || '').toLowerCase();
+        const h = (el.getAttribute('href') || '').toLowerCase();
+        return t === 'message' || a.startsWith('message ') || a === 'message' || h.includes('/messaging/');
+      });
+      if (!msg) return { clicked: false };
+      msg.scrollIntoView({ block: 'center' });
+      msg.click();
+      return { clicked: true, href: msg.getAttribute('href') || '' };
+    }
+    """)
+    if not click_info.get("clicked"):
         return "skipped_no_connect", "Neither Connect nor Message button was available."
 
-    msg_btn.click(timeout=5000)
     page.wait_for_timeout(1500)
 
-    # Check if an Upgrade / Sales Navigator paywall popped up instead of a message box.
-    page_text = (page.locator("div[role='dialog'], aside#msg-overlay").inner_text() if page.locator("div[role='dialog'], aside#msg-overlay").count() > 0 else "").lower()
-    if "upgrade" in page_text and "inmail" in page_text and "credit" not in page_text:
+    # Read visible dialogs/overlays safely without strict-mode multi-element collisions (e.g. vjs-modal-dialog).
+    visible_overlay_text = page.evaluate("""
+    () => Array.from(document.querySelectorAll("div[role='dialog'], aside#msg-overlay, div.artdeco-modal"))
+      .filter(el => {
+        const st = window.getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return st.display !== 'none' && st.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+      })
+      .map(el => el.innerText || '')
+      .join(' ')
+      .toLowerCase()
+    """)
+    if "upgrade" in visible_overlay_text and "inmail" in visible_overlay_text and "credit" not in visible_overlay_text:
         return "skipped_no_connect", "Message requires upgrade / no free InMail available."
 
     subject_box = _first_visible([
@@ -949,6 +983,9 @@ def send_inmail_request(page: Page, subject: str, body: str, dry_run: bool = Fal
     ])
     body_box = _first_visible([
         page.locator("div.msg-form__contenteditable[contenteditable='true']"),
+        page.locator("div.msg-form__contenteditable"),
+        page.locator("aside#msg-overlay [contenteditable='true']"),
+        page.locator("div[role='dialog'] [contenteditable='true']"),
         page.locator("div[role='textbox'][contenteditable='true']"),
         page.locator("textarea[name='message']"),
     ])
@@ -957,34 +994,75 @@ def send_inmail_request(page: Page, subject: str, body: str, dry_run: bool = Fal
 
     if subject_box:
         subject_box.fill(subject)
+
+    try:
+        body_box.scroll_into_view_if_needed(timeout=2000)
+    except Exception:
+        pass
     try:
         body_box.click(force=True, timeout=3000)
     except Exception:
         pass
     try:
         body_box.focus(timeout=2000)
+        body_box.evaluate("el => el.focus()")
     except Exception:
         pass
-    try:
-        body_box.fill(body)
-    except Exception:
-        page.keyboard.insert_text(body)
+
+    page.keyboard.press("Control+A")
+    page.keyboard.press("Backspace")
+    lines = body.split("\n")
+    for idx, line in enumerate(lines):
+        if line:
+            page.keyboard.insert_text(line)
+        if idx < len(lines) - 1:
+            page.keyboard.press("Shift+Enter")
+    page.keyboard.type(" ", delay=10)
+    page.keyboard.press("Backspace")
     page.wait_for_timeout(500)
 
     if dry_run:
         return "dry_run", "Dry run: InMail composed without clicking Send."
 
-    send_btn = _first_visible([
-        page.locator("button.msg-form__send-button"),
-        page.locator("button[type='submit']:has-text('Send')"),
-        page.locator("button:has-text('Send')"),
-    ])
-    if not send_btn or send_btn.is_disabled():
-        return "skipped_no_connect", "InMail Send button was unavailable or disabled."
+    not_toggle = ":not(.msg-form__send-toggle):not([aria-expanded]):not([data-test-msg-ui-send-mode-toggle-presenter__button])"
+    form_scope = body_box.locator("xpath=ancestor::form[1]")
+    send_candidates = [
+        page.locator(f"button.msg-form__send-button{not_toggle}"),
+        page.locator(f"button.msg-form__send-btn{not_toggle}"),
+        page.locator(f"div[role='dialog'] button[type='submit']{not_toggle}"),
+        page.locator(f"button[aria-label='Send']{not_toggle}"),
+        page.get_by_role("button", name="Send", exact=True),
+    ]
+    if form_scope.count() > 0:
+        send_candidates = [
+            form_scope.locator(f"button.msg-form__send-button{not_toggle}"),
+            form_scope.locator(f"button.msg-form__send-btn{not_toggle}"),
+            form_scope.locator(f"button[type='submit']{not_toggle}"),
+            form_scope.get_by_role("button", name="Send", exact=True),
+        ] + send_candidates
 
-    send_btn.click(timeout=5000)
-    page.wait_for_timeout(1500)
-    return "sent_inmail", "Sent Premium InMail to Follow-only high-match founder!"
+    send_btn = _first_visible(send_candidates)
+    if send_btn:
+        if send_btn.is_disabled():
+            return "skipped_no_connect", "InMail Send button remained disabled."
+        send_btn.click(timeout=5000)
+        page.wait_for_timeout(1500)
+        return "sent_inmail", "Sent Premium InMail to Follow-only high-match founder!"
+
+    # Enter-to-Send fallback when Send button is hidden.
+    try:
+        body_box.focus(timeout=2000)
+    except Exception:
+        pass
+    page.keyboard.press("Enter")
+    for _ in range(8):
+        page.wait_for_timeout(300)
+        try:
+            if (body_box.inner_text() or "").strip() == "":
+                return "sent_inmail", "Sent Premium InMail via Enter-to-Send!"
+        except Exception:
+            pass
+    return "skipped_no_connect", "InMail Send button was unavailable."
 
 
 def run_cooldown(seconds: int) -> None:
