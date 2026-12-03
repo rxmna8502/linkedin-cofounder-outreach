@@ -383,7 +383,14 @@ def collect_profiles(page: Page, config: dict, seen_urls: set[str]) -> list[dict
                 if not url or url in seen_this_run:
                     continue
                 seen_this_run.add(url)
-                collected.append(item)
+                collected.append(
+                    {
+                        "name": item["name"],
+                        "headline": item["headline"],
+                        "profile_url": url,
+                        "from_geo_search": False,
+                    }
+                )
 
     if mode == "active_posts_only":
         return collected
@@ -423,6 +430,7 @@ def collect_profiles(page: Page, config: dict, seen_urls: set[str]) -> list[dict
                     "name": item["name"],
                     "headline": item["headline"],
                     "profile_url": url,
+                    "from_geo_search": bool(geo_urn),
                 }
             )
 
@@ -455,28 +463,44 @@ def scrape_profile_details(page: Page, fallback_headline: str = "") -> dict[str,
       let topCardText = '';
       const h1 = main.querySelector('h1');
       if (h1) {
-        const card = h1.closest('section') || h1.parentElement?.parentElement;
-        if (card) {
-          topCardText = (card.innerText || '').replace(/\\s+/g, ' ').trim();
-          const lines = (card.innerText || '').split('\\n').map(s => s.trim()).filter(Boolean);
-          const h1Name = (h1.innerText || '').trim();
-          const candidate = lines.find(l => l !== h1Name && l.length >= 6 && !/^(1st|2nd|3rd|He\\/Him|She\\/Her|They\\/Them)$/i.test(l));
-          if (candidate) headline = candidate.slice(0, 220);
-
-          const locEl = card.querySelector("span.text-body-small.inline.t-black--light.break-words");
-          if (locEl && locEl.innerText) {
-            location = locEl.innerText.replace(/\\s+/g, ' ').trim();
-          } else {
-            const locLine = lines.find(l =>
-              l !== h1Name &&
-              l !== headline &&
-              l.includes(',') &&
-              !/contact info|connections|followers|mutual/i.test(l) &&
-              l.length <= 80
-            );
-            if (locLine) location = locLine;
+        // Walk up from h1 to the full profile header card (works on both <section> and <div> layouts).
+        let card = h1.parentElement;
+        while (card && card !== main) {
+          const hasAction = card.querySelector("button, a[href*='custom-invite'], a[aria-label*='Invite'], a[href*='/messaging/']");
+          if (hasAction && card.querySelectorAll('h2').length <= 1) {
+            const sec = card.closest('section');
+            if (sec && main.contains(sec) && sec.querySelector('h1') === h1) card = sec;
+            break;
           }
+          card = card.parentElement;
         }
+        if (!card || card === main) {
+          card = h1.closest('section') || h1.parentElement?.parentElement?.parentElement || main;
+        }
+
+        topCardText = (card.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 1000);
+        const lines = (card.innerText || '').split('\\n').map(s => s.trim()).filter(Boolean);
+        const h1Name = (h1.innerText || '').trim();
+        const candidate = lines.find(l => l !== h1Name && l.length >= 6 && !/^(1st|2nd|3rd|He\\/Him|She\\/Her|They\\/Them)$/i.test(l));
+        if (candidate) headline = candidate.slice(0, 220);
+
+        const locEl = card.querySelector("span.text-body-small.inline.t-black--light.break-words");
+        if (locEl && locEl.innerText) {
+          location = locEl.innerText.replace(/\\s+/g, ' ').trim();
+        } else {
+          const locLine = lines.find(l =>
+            l !== h1Name &&
+            l !== headline &&
+            (l.includes(',') || /\\bIndia\\b/i.test(l)) &&
+            !/contact info|connections|followers|mutual/i.test(l) &&
+            l.length <= 80
+          );
+          if (locLine) location = locLine;
+        }
+      }
+
+      if (!topCardText) {
+        topCardText = (main.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 900);
       }
 
       const sectionText = (keyword) => {
@@ -486,8 +510,7 @@ def scrape_profile_details(page: Page, fallback_headline: str = "") -> dict[str,
             return (sec.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 2200);
           }
         }
-        // Fallback when LinkedIn uses <div> instead of <section> for headings.
-        for (const h2 of main.querySelectorAll('h2')) {
+        for (const h2 of main.querySelectorAll('h2, h3')) {
           const ht = (h2.innerText || '').trim().toLowerCase();
           if (ht === keyword || ht.startsWith(keyword)) {
             const box = h2.closest('section, div[data-view-name], div.pvs-header__container')?.parentElement || h2.parentElement?.parentElement;
@@ -548,14 +571,20 @@ FOREIGN_LOCATION_MARKERS = (
 )
 
 
-def is_allowed_location(location: str, top_card_text: str, config: dict) -> tuple[bool, str]:
+def is_allowed_location(
+    location: str,
+    top_card_text: str,
+    config: dict,
+    headline: str = "",
+    from_geo_search: bool = False,
+) -> tuple[bool, str]:
     """Ensure the profile matches allowed_locations (India only when configured)."""
     allowed = [loc.strip().lower() for loc in config.get("allowed_locations", []) if loc.strip()]
     if not allowed:
         return True, location or "Global"
 
     loc_text = (location or "").strip()
-    search_blob = f"{loc_text} {top_card_text}".lower()
+    search_blob = f"{loc_text} {top_card_text} {headline}".lower()
 
     if any(re.search(rf"(?<![a-z]){re.escape(tok)}(?![a-z])", search_blob) for tok in allowed):
         return True, loc_text or "India (matched)"
@@ -564,9 +593,11 @@ def is_allowed_location(location: str, top_card_text: str, config: dict) -> tupl
         if re.search(rf"(?<![a-z]){re.escape(foreign)}(?![a-z])", search_blob):
             return False, loc_text or foreign
 
-    # If a location string was clearly extracted and has no allowed country/city token, skip it.
     if loc_text:
         return False, loc_text
+
+    if from_geo_search:
+        return True, "India (via geo-filtered search)"
     return False, "location not listed as India"
 
 
@@ -1014,6 +1045,15 @@ def main() -> int:
             print(f"[Candidate {idx}/{len(candidates)} | Sent: {sent_count}/{max_sends}] {prof['name']}")
             print(f"Profile : {prof['profile_url']}")
 
+            if idx > 1 and idx % 10 == 1:
+                # Recycle the browser tab every 10 candidates to prevent Chromium renderer MemoryError.
+                try:
+                    fresh = context.new_page()
+                    page.close()
+                    page = fresh
+                except Exception:
+                    pass
+
             try:
                 goto_safe(page, prof["profile_url"], wait_selector="main h1, main")
                 ensure_logged_in(page)
@@ -1028,6 +1068,8 @@ def main() -> int:
                     details.get("location", ""),
                     details.get("top_card_text", ""),
                     config,
+                    headline=headline,
+                    from_geo_search=bool(prof.get("from_geo_search", False)),
                 )
                 print(f"Location: {loc_label}")
                 if not loc_ok:
