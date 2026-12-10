@@ -712,7 +712,7 @@ def generate_post_comment(
     *,
     llm_backend: tuple[str, str, str] | None = None,
 ) -> str:
-    """Build a casual, encouraging Indian-builder comment referencing the post's real metrics/tools."""
+    """Build a short, plain, non-slop human comment reacting to a concrete detail in the post."""
     first_name = _clean_first_name(author_name)
     theme, fallback_topic = _detect_post_theme(post_text, match.matched_skills, match.matched_domains)
     metric, specific_terms = _extract_post_specifics(post_text, match.matched_skills, match.matched_domains)
@@ -720,24 +720,23 @@ def generate_post_comment(
 
     if llm_backend is not None or (config.get("llm_provider") or "").lower() not in ("none", "off", "false", "template"):
         sys_prompt = (
-            "Write a short, warm, casual LinkedIn comment (85-185 characters) from a young Indian tech/startup builder. "
-            "Rules: explicitly mention a concrete metric or tool from the post when present, encourage the author naturally, "
-            "do NOT ask for a job/internship, do NOT include links, use the author's name sparingly, "
-            "NO generic praise ('Great post!', 'Game changer!'), NO em dashes, NO double dashes, NO hashtags. "
-            "Output ONLY the comment text."
+            "Write ONE short, plain LinkedIn comment (50-140 characters) like a normal engineering student replying "
+            "to a post. Reference a specific number or tool from the post. NO motivational slogans, NO 'keep building', "
+            "NO 'compounds fast', NO 'great post', NO 'love seeing', NO 'always good to see', NO em dashes, "
+            "NO hashtags, NO job pitches. Output ONLY the comment."
         )
         usr_prompt = (
             f"Author first name: {first_name}\n"
             f"Author headline: {author_headline[:150]}\n"
             f"Post text: {post_text[:700]}\n"
-            f"Extracted specifics: metric={metric or 'none'}, tools={tech_str}, theme={theme}\n"
-            "Write 1-2 short, casual, encouraging sentences."
+            f"Specifics: metric={metric or 'none'}, tools={tech_str}, theme={theme}\n"
+            "Write 1 natural, understated sentence."
         )
         llm_comment = generate_text_with_local_llm(
             config,
             sys_prompt,
             usr_prompt,
-            max_chars=230,
+            max_chars=180,
             backend_info=llm_backend,
         )
         if llm_comment:
@@ -746,44 +745,57 @@ def generate_post_comment(
     company = match.company_name
     where = f" at {company}" if company else ""
     seed = int(hashlib.md5((author_name + post_text[:40]).encode("utf-8")).hexdigest(), 16)
-    use_name_front = (seed % 3 == 0)
-    prefix = f"{first_name}, " if use_name_front else ""
+    use_name = (seed % 3 == 0)
+    prefix = f"{first_name}, " if use_name else ""
 
     if theme == "open_source":
         options = [
-            f"{prefix}open-sourcing the {tech_str} work{where} is super useful for folks building in the same space. Hope it gets solid traction on GitHub.",
-            f"Love seeing real {tech_str} code shared openly{where}. Way easier to learn from than blog posts, keep building.",
+            f"{prefix}appreciate you putting the {tech_str} code on GitHub{where}. Way easier to learn from real code than blog posts.",
+            f"Nice, thanks for open-sourcing the {tech_str} setup{where}. Going to read through how you structured it.",
         ]
     elif theme == "launch":
-        win = f"{metric} " if metric else ""
-        options = [
-            f"{prefix}congrats on getting the {tech_str} build live{where}. Shipping {win}to real users is always the best milestone, keep pushing.",
-            f"Nice one on shipping the {tech_str} update{where}. Momentum like this compounds fast.",
-        ]
+        if metric:
+            options = [
+                f"{prefix}congrats on getting the {tech_str} build out{where} to {metric}.",
+                f"Congrats on shipping{where}, getting {tech_str} in front of {metric} is a solid step.",
+            ]
+        else:
+            options = [
+                f"{prefix}congrats on shipping the {tech_str} release{where}.",
+                f"Nice milestone getting the {tech_str} build live{where}.",
+            ]
     elif theme == "lesson":
-        detail = f" ({metric})" if metric else ""
-        detail_phrase = f" after {metric}" if metric else ""
-        options = [
-            f"{prefix}super honest breakdown on {tech_str}{detail_phrase}. Hearing what actually broke helps way more than polished wins.",
-            f"Really relatable lesson on {tech_str}{detail_phrase}. Most folks hide the messy iterations, glad you shared this.",
-        ]
+        if metric:
+            options = [
+                f"{prefix}{metric} before figuring that out is super relatable with {tech_str}. Glad you shared the real version.",
+                f"Easy trap to fall into with {tech_str}, especially around {metric}. Good reminder.",
+            ]
+        else:
+            options = [
+                f"{prefix}super relatable takeaway on {tech_str}. Good reminder to keep things simple early on.",
+                f"Fair point on {tech_str}, most people skip talking about the failed iterations.",
+            ]
     elif theme == "performance":
-        gain = f"by {metric} " if metric else ""
-        options = [
-            f"{prefix}cutting {tech_str} overhead {gain}in production is a solid win. Clean engineering like this really shows.",
-            f"Seeing {metric + ' ' if metric else ''}gains on {tech_str}{where} is super motivating. Nice work tuning it.",
-        ]
+        if metric:
+            options = [
+                f"{prefix}{metric} improvement on {tech_str}{where} is solid, nice tuning.",
+                f"Cutting {tech_str} overhead by {metric}{where} makes a real difference in prod.",
+            ]
+        else:
+            options = [
+                f"{prefix}nice tuning on the {tech_str} side{where}, latency adds up fast otherwise.",
+                f"Good improvement on {tech_str}{where}, clean engineering shows up right away in speed.",
+            ]
     elif theme == "hiring":
         options = [
-            f"{prefix}always good to see teams{where} backing young builders to work on {tech_str}. Hope you find sharp folks for the team.",
-            f"Solid move bringing in interns to build with {tech_str}{where}. Great hands-on stack to learn on.",
+            f"{prefix}good luck with the intern search{where}, {tech_str} is a fun stack to work on.",
+            f"Hope you find good folks for the {tech_str} role{where}.",
         ]
     else:
         options = [
-            f"{prefix}really clean take on {tech_str}. Practical notes like this are always encouraging to read.",
-            f"Spot-on point about {tech_str}. Keeping things simple and shipping beats overthinking every time.",
+            f"{prefix}clean setup with {tech_str}, saves a lot of debugging headache later.",
+            f"Makes a lot of sense on {tech_str}, simple setups usually hold up better in prod.",
         ]
 
-    # Capitalize cleanly if prefix was empty and option started lowercase.
     chosen = options[(seed // 5) % len(options)]
     return chosen[0].upper() + chosen[1:]

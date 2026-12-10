@@ -15,6 +15,7 @@ BANNED_PHRASES = (
     "energetic intern",
     "ships fast",
     "game-changer",
+    "game changer",
     "deep dive",
     "leverage",
     "delve",
@@ -23,6 +24,19 @@ BANNED_PHRASES = (
     "caught my eye",
     "stood out to me",
     "wanted to reach out directly",
+    "compounds fast",
+    "super motivating",
+    "polished wins",
+    "from the trenches",
+    "keep building",
+    "keep pushing",
+    "keep shipping",
+    "beats overthinking",
+    "great post",
+    "thanks for sharing",
+    "spot-on",
+    "always good to see",
+    "love seeing",
 )
 
 
