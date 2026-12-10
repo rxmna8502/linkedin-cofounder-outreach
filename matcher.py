@@ -645,6 +645,46 @@ def generate_inmail(
     return subject, "\n".join(body_parts)
 
 
+POST_TECH_TERMS = (
+    "RAG", "FastAPI", "LangChain", "LangGraph", "async queues", "caching", "WebSockets",
+    "embeddings", "vector db", "evals", "fine-tuning", "agents", "inference", "Docker",
+    "Redis", "Postgres", "Next.js", "TypeScript", "React", "Python", "LLMs", "API",
+    "CI/CD", "webhooks", "deployment", "MVP", "onboarding", "pricing", "distribution",
+)
+
+
+def _extract_post_specifics(
+    post_text: str,
+    matched_skills: list[str],
+    matched_domains: list[str],
+) -> tuple[str, list[str]]:
+    """Extract a concrete metric/milestone and specific tools/concepts from the post."""
+    clean = _strip_emojis(post_text)
+    metric = ""
+    metric_match = re.search(
+        r"\b(\d+(?:\.\d+)?%\s*(?:latency|faster|improvement|reduction|drop|boost|accuracy|growth|users)?|"
+        r"\d+(?:\.\d+)?x\s*(?:faster|cheaper|better)?|"
+        r"\d+\+?\s*(?:users|customers|students|founders|devs|developers|months|weeks|days|prototypes|iterations))\b",
+        clean,
+        re.IGNORECASE,
+    )
+    if metric_match:
+        metric = re.sub(r"\s+", " ", metric_match.group(1)).strip()
+
+    found_terms: list[str] = []
+    for term in POST_TECH_TERMS:
+        if _contains_term(clean, term) or (term == "LLMs" and _contains_term(clean, "LLM")):
+            found_terms.append(term)
+    for sk in matched_skills:
+        lbl = "LLMs" if sk.strip().upper() == "LLM" else sk.strip()
+        if lbl not in found_terms:
+            found_terms.append(lbl)
+    if not found_terms and matched_domains:
+        found_terms.append(matched_domains[0])
+
+    return metric, found_terms[:3]
+
+
 def _detect_post_theme(post_text: str, matched_skills: list[str], matched_domains: list[str]) -> tuple[str, str]:
     """Detect the central theme and a concise noun topic from a LinkedIn post."""
     lower = post_text.lower()
@@ -672,30 +712,32 @@ def generate_post_comment(
     *,
     llm_backend: tuple[str, str, str] | None = None,
 ) -> str:
-    """Build a warm, human comment highlighting the post's core theme to encourage the author."""
+    """Build a casual, encouraging Indian-builder comment referencing the post's real metrics/tools."""
     first_name = _clean_first_name(author_name)
-    theme, topic = _detect_post_theme(post_text, match.matched_skills, match.matched_domains)
+    theme, fallback_topic = _detect_post_theme(post_text, match.matched_skills, match.matched_domains)
+    metric, specific_terms = _extract_post_specifics(post_text, match.matched_skills, match.matched_domains)
+    tech_str = _format_list(specific_terms[:2]) or fallback_topic
 
     if llm_backend is not None or (config.get("llm_provider") or "").lower() not in ("none", "off", "false", "template"):
         sys_prompt = (
-            "Write a short, warm, encouraging LinkedIn comment (1-2 sentences, 90-210 characters) that highlights "
-            "the main theme of the post in a natural human voice. Rules: encourage the author on what they shared, "
-            "stay specific to the post's topic, do NOT ask for a job or internship, do NOT include links, "
-            "NO generic praise like 'Great post!' or 'Thanks for sharing', NO em dashes, NO double dashes, "
-            "NO hashtags. Output ONLY the comment text."
+            "Write a short, warm, casual LinkedIn comment (85-185 characters) from a young Indian tech/startup builder. "
+            "Rules: explicitly mention a concrete metric or tool from the post when present, encourage the author naturally, "
+            "do NOT ask for a job/internship, do NOT include links, use the author's name sparingly, "
+            "NO generic praise ('Great post!', 'Game changer!'), NO em dashes, NO double dashes, NO hashtags. "
+            "Output ONLY the comment text."
         )
         usr_prompt = (
             f"Author first name: {first_name}\n"
             f"Author headline: {author_headline[:150]}\n"
             f"Post text: {post_text[:700]}\n"
-            f"Detected theme: {theme} ({topic})\n"
-            "Write 1-2 encouraging, human sentences."
+            f"Extracted specifics: metric={metric or 'none'}, tools={tech_str}, theme={theme}\n"
+            "Write 1-2 short, casual, encouraging sentences."
         )
         llm_comment = generate_text_with_local_llm(
             config,
             sys_prompt,
             usr_prompt,
-            max_chars=260,
+            max_chars=230,
             backend_info=llm_backend,
         )
         if llm_comment:
@@ -703,37 +745,46 @@ def generate_post_comment(
 
     company = match.company_name
     where = f" at {company}" if company else ""
+    seed = int(hashlib.md5((author_name + post_text[:40]).encode("utf-8")).hexdigest(), 16)
+    use_name_front = (seed % 3 == 0)
+    prefix = f"{first_name}, " if use_name_front else ""
 
     if theme == "open_source":
         options = [
-            f"Open-sourcing work around {topic}{where} helps a lot of builders learn faster, {first_name}. Awesome contribution, wishing you strong traction with it.",
-            f"Love seeing more {topic} work shared in the open{where}, {first_name}. Real code examples teach way more than theory.",
+            f"{prefix}open-sourcing the {tech_str} work{where} is super useful for folks building in the same space. Hope it gets solid traction on GitHub.",
+            f"Love seeing real {tech_str} code shared openly{where}. Way easier to learn from than blog posts, keep building.",
         ]
     elif theme == "launch":
+        win = f"{metric} " if metric else ""
         options = [
-            f"Congrats on shipping this{where}, {first_name}. Getting {topic} live in users' hands is the hardest and most rewarding step, keep going.",
-            f"Nice milestone on the {topic} build{where}, {first_name}. Consistent shipping like this really compounds over time.",
+            f"{prefix}congrats on getting the {tech_str} build live{where}. Shipping {win}to real users is always the best milestone, keep pushing.",
+            f"Nice one on shipping the {tech_str} update{where}. Momentum like this compounds fast.",
         ]
     elif theme == "lesson":
+        detail = f" ({metric})" if metric else ""
+        detail_phrase = f" after {metric}" if metric else ""
         options = [
-            f"Appreciate you sharing the honest lessons from building with {topic}, {first_name}. Most people only post the wins, so this kind of breakdown really helps.",
-            f"Solid takeaway on {topic}, {first_name}. Hearing what actually broke or changed your mind is way more encouraging for other builders than polished highlight reels.",
+            f"{prefix}super honest breakdown on {tech_str}{detail_phrase}. Hearing what actually broke helps way more than polished wins.",
+            f"Really relatable lesson on {tech_str}{detail_phrase}. Most folks hide the messy iterations, glad you shared this.",
         ]
     elif theme == "performance":
+        gain = f"by {metric} " if metric else ""
         options = [
-            f"Seeing real {topic} improvements in production like this is super motivating, {first_name}. Nice work pushing the numbers in the right direction.",
-            f"Practical {topic} gains like this{where} are always encouraging to read about, {first_name}. Clean engineering pays off fast.",
+            f"{prefix}cutting {tech_str} overhead {gain}in production is a solid win. Clean engineering like this really shows.",
+            f"Getting {metric + ' ' if metric else ''}real {tech_str} gains like this{where} is super motivating. Nice work tuning it.",
         ]
     elif theme == "hiring":
         options = [
-            f"Great to see teams{where} actively backing builders in {topic}, {first_name}. Wishing you luck finding the right people to grow with.",
-            f"Love seeing more opportunities opening up around {topic}{where}, {first_name}. Hope you connect with some sharp builders from this.",
+            f"{prefix}always good to see teams{where} backing young builders to work on {tech_str}. Hope you find sharp folks for the team.",
+            f"Solid move bringing in interns to build with {tech_str}{where}. Great hands-on stack to learn on.",
         ]
     else:
+        detail_part = f" around {metric}" if metric else ""
         options = [
-            f"Really clear perspective on {topic}, {first_name}. Always encouraging to see builders sharing practical thoughts from the trenches.",
-            f"Strong point on {topic}, {first_name}. Staying focused on what actually works in {topic} makes all the difference, keep sharing these.",
+            f"{prefix}really clean take on {tech_str}{detail_part}. Practical notes like this are always encouraging to read.",
+            f"Spot-on point about {tech_str}{detail_part}. Keeping things simple and shipping beats overthinking every time.",
         ]
 
-    seed = int(hashlib.md5((author_name + post_text[:40]).encode("utf-8")).hexdigest(), 16)
-    return options[seed % len(options)]
+    # Capitalize cleanly if prefix was empty and option started lowercase.
+    chosen = options[(seed // 5) % len(options)]
+    return chosen[0].upper() + chosen[1:]
