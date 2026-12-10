@@ -771,7 +771,7 @@ def generate_post_comment(
         gain = f"by {metric} " if metric else ""
         options = [
             f"{prefix}cutting {tech_str} overhead {gain}in production is a solid win. Clean engineering like this really shows.",
-            f"Getting {metric + ' ' if metric else ''}real {tech_str} gains like this{where} is super motivating. Nice work tuning it.",
+            f"Seeing {metric + ' ' if metric else ''}gains on {tech_str}{where} is super motivating. Nice work tuning it.",
         ]
     elif theme == "hiring":
         options = [
@@ -779,10 +779,9 @@ def generate_post_comment(
             f"Solid move bringing in interns to build with {tech_str}{where}. Great hands-on stack to learn on.",
         ]
     else:
-        detail_part = f" around {metric}" if metric else ""
         options = [
-            f"{prefix}really clean take on {tech_str}{detail_part}. Practical notes like this are always encouraging to read.",
-            f"Spot-on point about {tech_str}{detail_part}. Keeping things simple and shipping beats overthinking every time.",
+            f"{prefix}really clean take on {tech_str}. Practical notes like this are always encouraging to read.",
+            f"Spot-on point about {tech_str}. Keeping things simple and shipping beats overthinking every time.",
         ]
 
     # Capitalize cleanly if prefix was empty and option started lowercase.
