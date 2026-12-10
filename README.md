@@ -15,7 +15,7 @@ An open-source Playwright + local TF-IDF outreach assistant built for internship
 - **Local TF-IDF + skill matching (`matcher.py`):** Scores `Headline`, `About`, `Experience`, and `Activity` against your `skills`, `target_domains`, and `my_bio` (default minimum `40%`) with zero external AI API keys.
 - **Natural custom notes + Free / Premium modes:** Supports **Free / Connect-only mode** (`account_type: "free"` or `--connect-only`, sending without a note to avoid free note caps, with automatic upsell fallback) as well as **Premium mode** (custom `<=300`-char notes + optional InMail fallback `>= 65%` match).
 - **Optional Local LLM (Ollama / LM Studio):** Automatically uses a running local **Ollama** (`127.0.0.1:11434`) or **LM Studio** (`127.0.0.1:1234/v1`) model to write tailored notes, follow-up DMs, and InMails—or falls back cleanly to built-in human-sounding templates with zero setup.
-- **Follow-up DMs (`follow_up.py`), invite cleanup (`cleanup_invites.py`), & stats (`stats.py`):** Message accepted connections with your resume/portfolio links (works on both Free and Premium accounts), withdraw unanswered pending invites (`>= 21` days), and inspect stats.
+- **Follow-up DMs (`follow_up.py`), stream commenting (`engage_posts.py`), invite cleanup (`cleanup_invites.py`), & stats (`stats.py`):** Message accepted connections with your resume/portfolio links, comment thoughtfully on posts matching your stream/skills, withdraw unanswered pending invites (`>= 21` days), and inspect stats.
 
 ## Example Output
 
@@ -58,6 +58,8 @@ uv run python outreach.py --connect-only  # force Free / Connect-only mode (no n
 uv run python outreach.py --dry-run       # test matching & modal without clicking Send
 uv run python follow_up.py --dry-run      # preview follow-up DMs for accepted invites
 uv run python follow_up.py                # send follow-up DMs
+uv run python engage_posts.py --dry-run   # preview stream-matched post comments
+uv run python engage_posts.py             # review & post comments on relevant posts
 uv run python cleanup_invites.py --dry-run
 uv run python stats.py
 ```

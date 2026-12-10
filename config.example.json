@@ -61,6 +61,15 @@
   "lmstudio_url": "http://127.0.0.1:1234/v1",
   "lmstudio_model": "",
   "llm_timeout_seconds": 25,
+  "comment_queries": [
+    "AI startup building India",
+    "LLM Python FastAPI",
+    "Full-Stack AI engineering",
+    "Co-Founder hiring intern India"
+  ],
+  "min_comment_match_score": 40,
+  "max_comments_per_run": 5,
+  "like_on_comment": false,
   "withdraw_after_days": 21,
   "your_name": "",
   "portfolio_url": "",

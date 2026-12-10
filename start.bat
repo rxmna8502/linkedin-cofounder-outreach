@@ -13,12 +13,13 @@ echo   [1] Start Outreach (Config Mode: Connect + Note / InMail)
 echo   [2] Start Outreach (Free / Connect-Only Mode, no note)
 echo   [3] Outreach Dry Run
 echo   [4] Follow-Up Accepted DMs
-echo   [5] Withdraw Old Invites
-echo   [6] View Outreach Stats
-echo   [7] Edit Config (config.json)
+echo   [5] Comment on Stream Posts (Review Mode)
+echo   [6] Withdraw Old Invites
+echo   [7] View Outreach Stats
+echo   [8] Edit Config (config.json)
 echo   [0] Exit
 echo.
-set /p choice=Choose an option [0-7]: 
+set /p choice=Choose an option [0-8]: 
 
 if "%choice%"=="1" (
     uv run python outreach.py
@@ -41,16 +42,21 @@ if "%choice%"=="4" (
     goto menu
 )
 if "%choice%"=="5" (
-    uv run python cleanup_invites.py
+    uv run python engage_posts.py
     pause
     goto menu
 )
 if "%choice%"=="6" (
-    uv run python stats.py
+    uv run python cleanup_invites.py
     pause
     goto menu
 )
 if "%choice%"=="7" (
+    uv run python stats.py
+    pause
+    goto menu
+)
+if "%choice%"=="8" (
     notepad config.json
     goto menu
 )
@@ -59,6 +65,6 @@ if "%choice%"=="0" (
     exit /b 0
 )
 
-echo Invalid choice. Please enter 0-7.
+echo Invalid choice. Please enter 0-8.
 timeout /t 2 >nul
 goto menu

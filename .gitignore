@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 chrome_profile/
 outreach_log.csv
+comment_log.csv
 search_state.json
 config.json
 .env
