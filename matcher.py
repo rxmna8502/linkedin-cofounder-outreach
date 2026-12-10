@@ -645,6 +645,24 @@ def generate_inmail(
     return subject, "\n".join(body_parts)
 
 
+def _detect_post_theme(post_text: str, matched_skills: list[str], matched_domains: list[str]) -> tuple[str, str]:
+    """Detect the central theme and a concise noun topic from a LinkedIn post."""
+    lower = post_text.lower()
+    topic = _format_list(matched_skills[:2]) or (matched_domains[0] if matched_domains else "engineering")
+
+    if any(k in lower for k in ("open source", "open-source", "open sourced", "open-sourced", "github")):
+        return "open_source", topic
+    if any(k in lower for k in ("launched", "launch", "shipped", "shipping", "live now", "v1", "beta", "built")):
+        return "launch", topic
+    if any(k in lower for k in ("lesson", "learned", "mistake", "failed", "failure", "hardest", "wish i knew")):
+        return "lesson", topic
+    if any(k in lower for k in ("latency", "faster", "speed", "performance", "cut ", "reduced", "accuracy", "benchmark")):
+        return "performance", topic
+    if any(k in lower for k in ("hiring", "intern", "internship", "join our team", "growing the team")):
+        return "hiring", topic
+    return "insight", topic
+
+
 def generate_post_comment(
     config: dict,
     author_name: str,
@@ -654,56 +672,67 @@ def generate_post_comment(
     *,
     llm_backend: tuple[str, str, str] | None = None,
 ) -> str:
-    """Build a concise, stream-relevant LinkedIn comment (150-300 chars, no fluff/em dashes)."""
+    """Build a warm, human comment highlighting the post's core theme to encourage the author."""
     first_name = _clean_first_name(author_name)
-    role = config.get("internship_role", "Software & AI Engineering").strip()
-    skills = match.matched_skills[:2] or [s.strip() for s in config.get("skills", []) if s.strip()][:2]
-    skills_str = _format_list(skills) or "Python and AI"
+    theme, topic = _detect_post_theme(post_text, match.matched_skills, match.matched_domains)
 
     if llm_backend is not None or (config.get("llm_provider") or "").lower() not in ("none", "off", "false", "template"):
         sys_prompt = (
-            "Write a short, thoughtful LinkedIn comment (150-280 characters) from a CS/engineering student "
-            "who builds in the same domain. Rules: react to one concrete detail from the post, add one practical "
-            "point or question, NO generic praise like 'Great post!' or 'Thanks for sharing', NO self-promo links, "
-            "NO em dashes, NO double dashes, NO hashtags. Output ONLY the comment text."
+            "Write a short, warm, encouraging LinkedIn comment (1-2 sentences, 90-210 characters) that highlights "
+            "the main theme of the post in a natural human voice. Rules: encourage the author on what they shared, "
+            "stay specific to the post's topic, do NOT ask for a job or internship, do NOT include links, "
+            "NO generic praise like 'Great post!' or 'Thanks for sharing', NO em dashes, NO double dashes, "
+            "NO hashtags. Output ONLY the comment text."
         )
         usr_prompt = (
             f"Author first name: {first_name}\n"
             f"Author headline: {author_headline[:150]}\n"
             f"Post text: {post_text[:700]}\n"
-            f"Relevant overlap ({role}): {skills_str}\n"
-            "Write 1-2 natural sentences."
+            f"Detected theme: {theme} ({topic})\n"
+            "Write 1-2 encouraging, human sentences."
         )
         llm_comment = generate_text_with_local_llm(
             config,
             sys_prompt,
             usr_prompt,
-            max_chars=340,
+            max_chars=260,
             backend_info=llm_backend,
         )
         if llm_comment:
             return llm_comment
 
-    lower = post_text.lower()
-    is_hiring = any(k in lower for k in ("hiring", "intern", "internship", "looking for", "join our team", "open role"))
     company = match.company_name
+    where = f" at {company}" if company else ""
 
-    if is_hiring:
+    if theme == "open_source":
         options = [
-            f"Working on {skills_str} in an early-stage team sounds like a great learning curve, {first_name}. Are you looking for someone who can jump straight into shipping features alongside the core build?",
-            f"Appreciate you sharing what your team{' at ' + company if company else ''} is looking for, {first_name}. For someone focused on {skills_str}, what kind of starter project matters most when you review interns?",
+            f"Open-sourcing work around {topic}{where} helps a lot of builders learn faster, {first_name}. Awesome contribution, wishing you strong traction with it.",
+            f"Love seeing more {topic} work shared in the open{where}, {first_name}. Real code examples teach way more than theory.",
         ]
-    elif match.matched_skills:
-        top_skill = _format_list(match.matched_skills[:2])
+    elif theme == "launch":
         options = [
-            f"Good breakdown on {top_skill}, {first_name}. In my own projects with {top_skill}, keeping the workflow simple before optimizing edge cases made the biggest difference. What surprised you most here?",
-            f"Interesting take on {top_skill}, {first_name}. Getting {top_skill} reliable in real usage is usually harder than the prototype. Are you seeing bigger gains on latency or accuracy right now?",
+            f"Congrats on shipping this{where}, {first_name}. Getting {topic} live in users' hands is the hardest and most rewarding step, keep going.",
+            f"Nice milestone on the {topic} build{where}, {first_name}. Consistent shipping like this really compounds over time.",
+        ]
+    elif theme == "lesson":
+        options = [
+            f"Appreciate you sharing the honest lessons from building with {topic}, {first_name}. Most people only post the wins, so this kind of breakdown really helps.",
+            f"Solid takeaway on {topic}, {first_name}. Hearing what actually broke or changed your mind is way more encouraging for other builders than polished highlight reels.",
+        ]
+    elif theme == "performance":
+        options = [
+            f"Seeing real {topic} improvements in production like this is super motivating, {first_name}. Nice work pushing the numbers in the right direction.",
+            f"Practical {topic} gains like this{where} are always encouraging to read about, {first_name}. Clean engineering pays off fast.",
+        ]
+    elif theme == "hiring":
+        options = [
+            f"Great to see teams{where} actively backing builders in {topic}, {first_name}. Wishing you luck finding the right people to grow with.",
+            f"Love seeing more opportunities opening up around {topic}{where}, {first_name}. Hope you connect with some sharp builders from this.",
         ]
     else:
-        topic = (match.matched_domains[0] if match.matched_domains else "engineering")
         options = [
-            f"Solid point on {topic}, {first_name}. Keeping iteration loops tight early on usually pays off way more than over-engineering. How are you deciding what to ship next?",
-            f"Good perspective on {topic}, {first_name}. Balancing speed and reliability in a small team is always tricky. What was the hardest trade-off here?",
+            f"Really clear perspective on {topic}, {first_name}. Always encouraging to see builders sharing practical thoughts from the trenches.",
+            f"Strong point on {topic}, {first_name}. Staying focused on what actually works in {topic} makes all the difference, keep sharing these.",
         ]
 
     seed = int(hashlib.md5((author_name + post_text[:40]).encode("utf-8")).hexdigest(), 16)

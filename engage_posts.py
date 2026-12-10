@@ -265,10 +265,11 @@ def main() -> int:
         "AI startup building India",
         "LLM Python FastAPI",
     ]
+    source_mode = (config.get("comment_source") or "feed_and_search").strip().lower()
     min_score = float(config.get("min_comment_match_score", 40))
     max_comments = int(config.get("max_comments_per_run", 5))
     cooldown = int(config.get("cooldown_seconds", 90))
-    like_post = args.like or bool(config.get("like_on_comment", False))
+    like_post = args.like or bool(config.get("like_on_comment", True))
     seen_keys = load_commented_keys()
 
     with sync_playwright() as p:
@@ -283,22 +284,38 @@ def main() -> int:
 
         posts: list[dict[str, str]] = []
         seen_run = set(seen_keys)
-        for q in queries[:3]:
-            if len(posts) >= max_comments * 4:
-                break
-            url = f"https://www.linkedin.com/search/results/content/?keywords={quote_plus(q)}&sortBy=%22date_posted%22"
-            print(f"\nScanning stream posts for '{q}': {url}")
-            goto_safe(page, url, wait_selector="main a[href*='/in/']")
-            ensure_logged_in(page)
+
+        if source_mode in ("feed", "feed_and_search"):
+            print("\nScanning your Home Feed for stream-matched posts...")
             for _ in range(5):
                 _scroll_by(page, 1600)
                 page.wait_for_timeout(900)
-            found = extract_posts_from_search(page)
-            print(f"Extracted {len(found)} posts for '{q}'.")
-            for item in found:
+            feed_posts = extract_posts_from_search(page)
+            print(f"Extracted {len(feed_posts)} posts from your Home Feed.")
+            for item in feed_posts:
+                if len(posts) >= max_comments * 4:
+                    break
                 if item["post_key"] not in seen_run and item.get("post_url"):
                     seen_run.add(item["post_key"])
                     posts.append(item)
+
+        if source_mode in ("search", "feed_and_search"):
+            for q in queries:
+                if len(posts) >= max_comments * 4:
+                    break
+                url = f"https://www.linkedin.com/search/results/content/?keywords={quote_plus(q)}&sortBy=%22date_posted%22"
+                print(f"\nScanning stream posts for '{q}': {url}")
+                goto_safe(page, url, wait_selector="main a[href*='/in/']")
+                ensure_logged_in(page)
+                for _ in range(5):
+                    _scroll_by(page, 1600)
+                    page.wait_for_timeout(900)
+                found = extract_posts_from_search(page)
+                print(f"Extracted {len(found)} posts for '{q}'.")
+                for item in found:
+                    if item["post_key"] not in seen_run and item.get("post_url"):
+                        seen_run.add(item["post_key"])
+                        posts.append(item)
 
         if not posts:
             print("\nNo new posts with direct URLs found.")
