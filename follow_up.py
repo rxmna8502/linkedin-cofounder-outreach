@@ -9,6 +9,7 @@ import time
 
 from playwright.sync_api import Error as PlaywrightError, Frame, Locator, Page, sync_playwright
 
+from local_llm import detect_local_llm
 from matcher import generate_followup_dm
 from outreach import (
     LOG_PATH,
@@ -355,9 +356,18 @@ def send_followup_dm(page: Page, dm_text: str, dry_run: bool = False) -> tuple[s
 def main() -> int:
     parser = argparse.ArgumentParser(description="Send follow-up DMs to accepted Co-Founders.")
     parser.add_argument("--dry-run", action="store_true", help="Preview follow-up DMs without clicking Send.")
+    parser.add_argument("--no-llm", action="store_true", help="Skip Ollama/LM Studio and use built-in templates only.")
     args = parser.parse_args()
 
     config = load_config()
+    if args.no_llm:
+        config["llm_provider"] = "none"
+    llm_backend = None if args.no_llm else detect_local_llm(config)
+    if llm_backend:
+        print(f"Local LLM : {llm_backend[0]} ({llm_backend[2]})")
+    else:
+        print("Local LLM : not running (using built-in natural templates)")
+
     cooldown = int(config.get("cooldown_seconds", 90))
     targets = load_followup_targets()
 
@@ -397,6 +407,7 @@ def main() -> int:
                     name,
                     headline,
                     matched_skills_csv=row.get("matched_skills", ""),
+                    llm_backend=llm_backend,
                 )
                 copy_to_clipboard(dm_text)
                 print(f"  Accepted! Sending follow-up DM:\n  ---\n  {dm_text}\n  ---")

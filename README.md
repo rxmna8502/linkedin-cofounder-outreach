@@ -13,8 +13,9 @@ An open-source Playwright + local TF-IDF outreach assistant built for internship
 - **Active-founder discovery (`active_posts_first`):** Prioritizes Co-Founders actively posting recently (`sortBy="date_posted"`) across rotated search queries (`search_state.json`), then tops up from People search.
 - **Location & inactive-first filtering:** Enforces configurable country/city filtering (default: India `geoUrn=102713980`) and detects inactive accounts (`"hasn't posted lately"`, `>= 1 month` old) before sending.
 - **Local TF-IDF + skill matching (`matcher.py`):** Scores `Headline`, `About`, `Experience`, and `Activity` against your `skills`, `target_domains`, and `my_bio` (default minimum `40%`) with zero external AI API keys.
-- **Natural custom notes + InMail fallback:** Generates varied, grammatically clean `<=300`-char connection notes referencing the founder's company/product and shared skills, plus optional Premium InMail fallback (`>= 65%` match, capped at `3` per run).
-- **Follow-up DMs (`follow_up.py`), invite cleanup (`cleanup_invites.py`), & stats (`stats.py`):** Message accepted connections with your resume/portfolio links, withdraw unanswered pending invites (`>= 21` days), and inspect stats.
+- **Natural custom notes + Free / Premium modes:** Supports **Free / Connect-only mode** (`account_type: "free"` or `--connect-only`, sending without a note to avoid free note caps, with automatic upsell fallback) as well as **Premium mode** (custom `<=300`-char notes + optional InMail fallback `>= 65%` match).
+- **Optional Local LLM (Ollama / LM Studio):** Automatically uses a running local **Ollama** (`127.0.0.1:11434`) or **LM Studio** (`127.0.0.1:1234/v1`) model to write tailored notes, follow-up DMs, and InMails—or falls back cleanly to built-in human-sounding templates with zero setup.
+- **Follow-up DMs (`follow_up.py`), invite cleanup (`cleanup_invites.py`), & stats (`stats.py`):** Message accepted connections with your resume/portfolio links (works on both Free and Premium accounts), withdraw unanswered pending invites (`>= 21` days), and inspect stats.
 
 ## Example Output
 
@@ -43,6 +44,8 @@ Cooldown timer started (90s before next profile)...
    - `your_name`, `portfolio_url`, `resume_link`
    - `internship_role`, `value_pitch`, `skills`, `target_domains`, `my_bio`
    - `country_filter`, `geo_urn`, `allowed_locations` (clear `allowed_locations` and `geo_urn` for global search)
+   - `account_type`: `"free"` (default in `config.example.json`: Connect without note + no InMail) or `"premium"` (Connect with note + InMail fallback)
+   - `llm_provider`: `"auto"` (uses running **Ollama** or **LM Studio**, else templates), `"ollama"`, `"lmstudio"`, or `"none"`
    - `min_match_score` (default `40`), `min_activity_score` (default `0.75`), `cooldown_seconds` (default `90`)
 
 ## Run
@@ -50,10 +53,11 @@ Cooldown timer started (90s before next profile)...
 Double-click `start.bat` on Windows for an interactive menu, or run scripts directly:
 
 ```powershell
-uv run python outreach.py --dry-run   # test matching & modal without clicking Send
-uv run python outreach.py             # live outreach with 90s timer
-uv run python follow_up.py --dry-run  # preview follow-up DMs for accepted invites
-uv run python follow_up.py             # send follow-up DMs
+uv run python outreach.py                 # run using config.json settings
+uv run python outreach.py --connect-only  # force Free / Connect-only mode (no note, no InMail)
+uv run python outreach.py --dry-run       # test matching & modal without clicking Send
+uv run python follow_up.py --dry-run      # preview follow-up DMs for accepted invites
+uv run python follow_up.py                # send follow-up DMs
 uv run python cleanup_invites.py --dry-run
 uv run python stats.py
 ```

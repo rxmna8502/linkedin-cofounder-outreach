@@ -8,6 +8,8 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 
+from local_llm import generate_text_with_local_llm
+
 MAX_NOTE_CHARS = 300
 
 STOP_WORDS = frozenset({
@@ -313,8 +315,16 @@ def _dedup_skills_against_text(skills: list[str], text: str, limit: int = 3) -> 
     return filtered[:limit] if filtered else skills[:limit]
 
 
-def generate_custom_note(config: dict, full_name: str, match: MatchResult) -> str:
-    """Build a natural, human-sounding <=300-char connection note tailored to the founder."""
+def generate_custom_note(
+    config: dict,
+    full_name: str,
+    match: MatchResult,
+    *,
+    headline: str = "",
+    about: str = "",
+    llm_backend: tuple[str, str, str] | None = None,
+) -> str:
+    """Build a natural, human-sounding <=300-char connection note (via local LLM or template)."""
     first_name = _clean_first_name(full_name)
     role = config.get("internship_role", "Software & AI Engineering").strip()
     pitch = config.get("value_pitch", "building AI tools and full-stack web apps").strip()
@@ -328,6 +338,31 @@ def generate_custom_note(config: dict, full_name: str, match: MatchResult) -> st
     context_text = f"{focus} {product} {pitch}".strip()
     chosen_skills = _dedup_skills_against_text(merged, context_text, limit=3)
     skills_str = _format_list(chosen_skills) or "Python and full-stack development"
+
+    if llm_backend is not None or (config.get("llm_provider") or "").lower() not in ("none", "off", "false", "template"):
+        sys_prompt = (
+            "Write a short, polite LinkedIn connection note under 285 characters from a student seeking an internship. "
+            "Rules: plain conversational English, NO em dashes, NO double dashes, NO hashtags, NO placeholders, "
+            "NO hype words like 'energetic' or 'game-changer'. Output ONLY the note text."
+        )
+        usr_prompt = (
+            f"Recipient first name: {first_name}\n"
+            f"Company: {company or 'unknown'}\n"
+            f"Headline: {headline[:180]}\n"
+            f"About snippet: {about[:260]}\n"
+            f"Matched skills: {skills_str}\n"
+            f"Student goal: {role} internship, {pitch}\n"
+            "Write 2-3 short sentences under 285 characters total."
+        )
+        llm_note = generate_text_with_local_llm(
+            config,
+            sys_prompt,
+            usr_prompt,
+            max_chars=MAX_NOTE_CHARS,
+            backend_info=llm_backend,
+        )
+        if llm_note:
+            return llm_note
     pitch_with_skills = pitch if skills_str.lower() in pitch.lower() else f"{pitch} with {skills_str}"
 
     non_dup_domains = [d for d in match.matched_domains if d.lower() not in skills_str.lower() and d.lower() not in context_text.lower()]
@@ -391,8 +426,9 @@ def generate_followup_dm(
     full_name: str,
     headline: str = "",
     matched_skills_csv: str = "",
+    llm_backend: tuple[str, str, str] | None = None,
 ) -> str:
-    """Build a natural, varied follow-up DM tailored to each founder with zero AI cliches."""
+    """Build a natural, varied follow-up DM tailored to each founder (via local LLM or template)."""
     first_name = _clean_first_name(full_name)
     role = config.get("internship_role", "Software & AI Engineering").strip()
     pitch = config.get("value_pitch", "building AI tools and full-stack web apps").strip()
@@ -416,6 +452,41 @@ def generate_followup_dm(
     portfolio = config.get("portfolio_url", "").strip()
     resume = config.get("resume_link", "").strip()
     your_name = config.get("your_name", "").strip()
+
+    if llm_backend is not None or (config.get("llm_provider") or "").lower() not in ("none", "off", "false", "template"):
+        sys_prompt = (
+            "Write a short, warm LinkedIn follow-up DM after a founder accepted a connection request. "
+            "Rules: 3 short paragraphs, plain natural English, NO em dashes, NO double dashes, NO hype words, "
+            "NO placeholders, do not include URLs (they are appended separately). Output ONLY the message body."
+        )
+        usr_prompt = (
+            f"Founder first name: {first_name}\n"
+            f"Company: {company or 'unknown'}\n"
+            f"Headline: {headline[:200]}\n"
+            f"Matched skills: {_format_list(row_skills[:3]) or skills_str}\n"
+            f"Student goal: {role} internship, {pitch} using {skills_str}\n"
+            "Thank them for connecting, mention their work naturally, and offer to share resume or do a small starter task."
+        )
+        llm_dm = generate_text_with_local_llm(
+            config,
+            sys_prompt,
+            usr_prompt,
+            max_chars=900,
+            backend_info=llm_backend,
+        )
+        if llm_dm:
+            parts = [llm_dm]
+            links = [
+                x for x in (
+                    f"GitHub / Portfolio: {portfolio}" if portfolio else "",
+                    f"Resume: {resume}" if resume else "",
+                ) if x
+            ]
+            if links:
+                parts.append("\n".join(links))
+            if your_name:
+                parts.append(f"Thanks,\n{your_name}")
+            return "\n\n".join(parts)
 
     seed = int(hashlib.md5(full_name.encode("utf-8")).hexdigest(), 16)
 
@@ -482,7 +553,15 @@ def generate_followup_dm(
     return "\n".join(lines)
 
 
-def generate_inmail(config: dict, full_name: str, match: MatchResult) -> tuple[str, str]:
+def generate_inmail(
+    config: dict,
+    full_name: str,
+    match: MatchResult,
+    *,
+    headline: str = "",
+    about: str = "",
+    llm_backend: tuple[str, str, str] | None = None,
+) -> tuple[str, str]:
     """Build a natural, non-robotic subject + body for LinkedIn Premium InMail."""
     first_name = _clean_first_name(full_name)
     role = config.get("internship_role", "Software & AI Engineering").strip()
@@ -499,6 +578,42 @@ def generate_inmail(config: dict, full_name: str, match: MatchResult) -> tuple[s
     portfolio = config.get("portfolio_url", "").strip()
     resume = config.get("resume_link", "").strip()
     your_name = config.get("your_name", "").strip()
+
+    if llm_backend is not None or (config.get("llm_provider") or "").lower() not in ("none", "off", "false", "template"):
+        sys_prompt = (
+            "Write a short, polite LinkedIn InMail from a student asking a startup founder about an internship. "
+            "Rules: 3 short paragraphs, plain natural English, NO em dashes, NO double dashes, NO hype words, "
+            "NO placeholders, do not include URLs. Output ONLY the email body."
+        )
+        usr_prompt = (
+            f"Founder first name: {first_name}\n"
+            f"Company: {company or 'unknown'}\n"
+            f"Headline: {headline[:200]}\n"
+            f"About snippet: {about[:280]}\n"
+            f"Matched skills: {skills_str}\n"
+            f"Student goal: {role} internship, {pitch} using {skills_str}\n"
+            "Reference what they are building and offer to send resume or do a small starter task."
+        )
+        llm_body = generate_text_with_local_llm(
+            config,
+            sys_prompt,
+            usr_prompt,
+            max_chars=1000,
+            backend_info=llm_backend,
+        )
+        if llm_body:
+            parts = [llm_body]
+            links = [
+                x for x in (
+                    f"GitHub / Portfolio: {portfolio}" if portfolio else "",
+                    f"Resume: {resume}" if resume else "",
+                ) if x
+            ]
+            if links:
+                parts.append("\n".join(links))
+            if your_name:
+                parts.append(f"Thanks,\n{your_name}")
+            return subject, "\n\n".join(parts)
 
     detail = match.focus_phrase or match.product_topic
     opener = f"Hi {first_name},"

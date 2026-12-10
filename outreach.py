@@ -15,6 +15,7 @@ from urllib.parse import quote_plus, urlparse
 
 from playwright.sync_api import Error as PlaywrightError, Locator, Page, TimeoutError as PlaywrightTimeoutError, sync_playwright
 
+from local_llm import detect_local_llm
 from matcher import MAX_NOTE_CHARS, generate_custom_note, generate_inmail, score_activity, score_profile
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -774,8 +775,13 @@ def _find_invite_dialog(page: Page) -> Locator | None:
     return None
 
 
-def send_connection_request(page: Page, note: str, dry_run: bool = False) -> tuple[str, str]:
-    """Click Connect -> Add a note -> fill message -> Send on a LinkedIn profile."""
+def send_connection_request(
+    page: Page,
+    note: str,
+    dry_run: bool = False,
+    send_note: bool = True,
+) -> tuple[str, str]:
+    """Click Connect, optionally add a note (or send without a note for free accounts), and Send."""
     info = _find_top_card_and_connect(page)
     action = info.get("action")
 
@@ -823,13 +829,47 @@ def send_connection_request(page: Page, note: str, dry_run: bool = False) -> tup
             dismiss.click(timeout=3000)
         return "skipped_email_required", "Skipped: LinkedIn asked for recipient's email."
 
+    def _send_without_note() -> tuple[str, str]:
+        if dry_run:
+            dismiss = _first_visible([dialog.locator("button[aria-label='Dismiss'], button:has-text('Cancel')")])
+            if dismiss:
+                dismiss.click(timeout=3000)
+            return "dry_run", "Dry run: Connect-only verified without clicking Send."
+        no_note_btn = _first_visible([
+            dialog.locator("button[aria-label='Send without a note']"),
+            dialog.locator("button:has-text('Send without a note')"),
+            dialog.locator("button[aria-label='Send invitation']"),
+            dialog.locator("button[aria-label='Send now']"),
+            dialog.locator("button:has-text('Send')"),
+        ])
+        if not no_note_btn or no_note_btn.is_disabled():
+            return "failed_no_send", "Connect-only: Send without a note button was not available."
+        no_note_btn.click(timeout=5000)
+        page.wait_for_timeout(1500)
+        return "sent_no_note", "Connection request sent without note (connect-only mode)!"
+
+    if not send_note:
+        return _send_without_note()
+
+    # If LinkedIn shows a free-tier custom-note paywall/limit, fall back to Send without a note.
+    if ("free" in dialog_text and "note" in dialog_text and "upgrade" in dialog_text) or (
+        "personalized invitation" in dialog_text and "limit" in dialog_text
+    ):
+        return _send_without_note()
+
     add_note_btn = _first_visible([
         dialog.locator("button[aria-label='Add a note']"),
         dialog.locator("button:has-text('Add a note')"),
         dialog.locator("a:has-text('Add a note')"),
     ])
     if add_note_btn:
+        if add_note_btn.is_disabled():
+            return _send_without_note()
         add_note_btn.click(timeout=5000)
+        page.wait_for_timeout(400)
+        post_click_txt = (dialog.inner_text() or "").lower()
+        if "upgrade" in post_click_txt or "try premium" in post_click_txt:
+            return _send_without_note()
 
     note_box = None
     textarea_deadline = time.monotonic() + 3.0
@@ -1079,18 +1119,33 @@ def run_cooldown(seconds: int) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="LinkedIn Co-Founder internship outreach with local ML matching.")
     parser.add_argument("--dry-run", action="store_true", help="Score profiles and fill notes, but cancel before Send.")
+    parser.add_argument("--connect-only", action="store_true", help="Free/non-Premium mode: send Connect without a note and disable InMail.")
+    parser.add_argument("--no-llm", action="store_true", help="Skip Ollama/LM Studio and use built-in templates only.")
     args = parser.parse_args()
 
     config = load_config()
+    if args.no_llm:
+        config["llm_provider"] = "none"
+
+    account_type = (config.get("account_type") or "free").strip().lower()
+    is_connect_only = args.connect_only or account_type == "free" or not bool(config.get("send_note_with_connect", account_type == "premium"))
+
     seen_urls = load_seen_urls()
     cooldown = int(config.get("cooldown_seconds", 90))
     max_sends = int(config.get("max_profiles_per_run", 15))
     min_score = float(config.get("min_match_score", 40))
     require_active = bool(config.get("require_recent_activity", True))
     min_activity = float(config.get("min_activity_score", 0.75))
-    enable_inmail = bool(config.get("enable_inmail_for_high_match", True))
+    enable_inmail = (not is_connect_only) and bool(config.get("enable_inmail_for_high_match", False))
     min_inmail_score = float(config.get("min_inmail_score", 65))
     max_inmails = int(config.get("max_inmails_per_run", 3))
+
+    llm_backend = None if args.no_llm else detect_local_llm(config)
+    if llm_backend:
+        print(f"Local LLM : {llm_backend[0]} ({llm_backend[2]})")
+    else:
+        print("Local LLM : not running (using built-in natural templates)")
+    print(f"Mode      : {'Free / Connect-only (no note, no InMail)' if is_connect_only else 'Premium (Connect + Note + InMail fallback)'}")
 
     with sync_playwright() as p:
         context = p.chromium.launch_persistent_context(
@@ -1184,15 +1239,36 @@ def main() -> int:
                     append_log("skipped_low_match", prof["name"], headline, prof["profile_url"], "", match.score, match.activity_label, skills_str)
                     continue
 
-                note = generate_custom_note(config, prof["name"], match)
-                copy_to_clipboard(note)
-                print(f"Custom Note ({len(note)}/{MAX_NOTE_CHARS} chars): \"{note}\"")
+                note = ""
+                if not is_connect_only:
+                    note = generate_custom_note(
+                        config,
+                        prof["name"],
+                        match,
+                        headline=headline,
+                        about=details.get("about", ""),
+                        llm_backend=llm_backend,
+                    )
+                    copy_to_clipboard(note)
+                    print(f"Custom Note ({len(note)}/{MAX_NOTE_CHARS} chars): \"{note}\"")
 
-                status, detail = send_connection_request(page, note, dry_run=args.dry_run)
+                status, detail = send_connection_request(
+                    page,
+                    note,
+                    dry_run=args.dry_run,
+                    send_note=not is_connect_only,
+                )
                 logged_msg = note
 
                 if status == "skipped_no_connect" and enable_inmail and match.score >= min_inmail_score and inmail_count < max_inmails:
-                    subj, body = generate_inmail(config, prof["name"], match)
+                    subj, body = generate_inmail(
+                        config,
+                        prof["name"],
+                        match,
+                        headline=headline,
+                        about=details.get("about", ""),
+                        llm_backend=llm_backend,
+                    )
                     print(f"Trying Premium InMail fallback (score {match.score}% >= {min_inmail_score}%)...")
                     inmail_status, inmail_detail = send_inmail_request(page, subj, body, dry_run=args.dry_run)
                     if inmail_status in ("sent_inmail", "dry_run"):
