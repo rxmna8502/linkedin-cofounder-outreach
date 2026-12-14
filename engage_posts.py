@@ -13,7 +13,7 @@ from urllib.parse import quote_plus
 from playwright.sync_api import Error as PlaywrightError, Locator, Page, sync_playwright
 
 from follow_up import _type_multiline_safely
-from local_llm import detect_local_llm
+from local_llm import detect_local_llm, print_llm_status_banner
 from matcher import generate_post_comment, score_profile
 from outreach import (
     BASE_DIR,
@@ -259,7 +259,7 @@ def main() -> int:
         config["llm_provider"] = "none"
 
     llm_backend = None if args.no_llm else detect_local_llm(config)
-    print(f"Local LLM : {f'{llm_backend[0]} ({llm_backend[2]})' if llm_backend else 'not running (using built-in natural templates)'}")
+    print_llm_status_banner(llm_backend)
 
     queries = [q.strip() for q in config.get("comment_queries", []) if q.strip()] or [
         "AI startup building India",

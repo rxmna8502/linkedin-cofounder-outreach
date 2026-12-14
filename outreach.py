@@ -15,8 +15,15 @@ from urllib.parse import quote_plus, urlparse
 
 from playwright.sync_api import Error as PlaywrightError, Locator, Page, TimeoutError as PlaywrightTimeoutError, sync_playwright
 
-from local_llm import detect_local_llm
-from matcher import MAX_NOTE_CHARS, generate_custom_note, generate_inmail, score_activity, score_profile
+from local_llm import detect_local_llm, print_llm_status_banner
+from matcher import (
+    MAX_NOTE_CHARS,
+    classify_candidate_profile,
+    generate_custom_note,
+    generate_inmail,
+    score_activity,
+    score_profile,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = BASE_DIR / "config.json"
@@ -441,18 +448,18 @@ def collect_profiles(page: Page, config: dict, seen_urls: set[str]) -> list[dict
 
 
 def scrape_profile_details(page: Page, fallback_headline: str = "") -> dict[str, str]:
-    """Scroll the profile page and extract Location, Headline, About, Activity, and Experience."""
+    """Scroll the full profile page and extract Location, Headline, About, Activity, Experience, Education, and Skills."""
     try:
         page.wait_for_selector("main h1", timeout=8000)
     except PlaywrightTimeoutError:
         pass
 
-    # Scroll far enough down so LinkedIn lazy-loads Activity, About, and Experience.
-    for _ in range(4):
+    # Scroll far enough down so LinkedIn lazy-loads Activity, Experience, Education, and Skills.
+    for _ in range(6):
         _scroll_by(page, 1100)
-        page.wait_for_timeout(750)
+        page.wait_for_timeout(600)
     page.evaluate("window.scrollTo(0, 0)")
-    page.wait_for_timeout(500)
+    page.wait_for_timeout(450)
 
     js = """
     () => {
@@ -504,33 +511,63 @@ def scrape_profile_details(page: Page, fallback_headline: str = "") -> dict[str,
         topCardText = (main.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 900);
       }
 
-      const sectionText = (keyword) => {
+      const findSection = (keyword) => {
         for (const sec of sections) {
           const heading = (sec.querySelector('h2, span[aria-hidden="true"]')?.innerText || '').trim().toLowerCase();
-          if (heading === keyword || heading.startsWith(keyword)) {
-            return (sec.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 2200);
-          }
+          if (heading === keyword || heading.startsWith(keyword)) return sec;
         }
         for (const h2 of main.querySelectorAll('h2, h3')) {
           const ht = (h2.innerText || '').trim().toLowerCase();
           if (ht === keyword || ht.startsWith(keyword)) {
             const box = h2.closest('section, div[data-view-name], div.pvs-header__container')?.parentElement || h2.parentElement?.parentElement;
-            if (box) return (box.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 2200);
+            if (box) return box;
           }
         }
-        return '';
+        return null;
       };
 
-      let about = sectionText('about');
-      let activity = sectionText('activity');
-      let experience = sectionText('experience');
+      const sectionText = (keyword, maxLen = 2500) => {
+        const sec = findSection(keyword);
+        if (!sec) return '';
+        return (sec.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, maxLen);
+      };
 
-      if (!about && !activity && !experience) {
+      let about = sectionText('about', 3000);
+      let activity = sectionText('activity', 2400);
+      const expSec = findSection('experience');
+      let experience = expSec ? (expSec.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 4000) : '';
+      let currentExperience = '';
+      if (expSec) {
+        const items = Array.from(expSec.querySelectorAll('li.artdeco-list__item, div[data-view-name="profile-component-entity"]'));
+        if (items.length > 0) {
+          const activeItems = items.slice(0, 3).map(el => (el.innerText || '').replace(/\\s+/g, ' ').trim());
+          const presentOnes = activeItems.filter(txt => /\\bpresent\\b/i.test(txt));
+          currentExperience = (presentOnes.length > 0 ? presentOnes.join(' | ') : activeItems[0]).slice(0, 700);
+        } else {
+          currentExperience = experience.slice(0, 500);
+        }
+      }
+      let education = sectionText('education', 2500);
+      let skills = sectionText('skills', 1500);
+      let projects = sectionText('projects', 1500);
+
+      if (!about && !activity && !experience && !education) {
         const full = (main.innerText || '').replace(/\\s+/g, ' ').trim();
-        about = full.slice(0, 2500);
+        about = full.slice(0, 4000);
       }
 
-      return { headline, location, top_card_text: topCardText, about, activity, experience };
+      return {
+        headline,
+        location,
+        top_card_text: topCardText,
+        about,
+        activity,
+        experience,
+        current_experience: currentExperience,
+        education,
+        skills,
+        projects,
+      };
     }
     """
     data = page.evaluate(js)
@@ -1141,10 +1178,7 @@ def main() -> int:
     max_inmails = int(config.get("max_inmails_per_run", 3))
 
     llm_backend = None if args.no_llm else detect_local_llm(config)
-    if llm_backend:
-        print(f"Local LLM : {llm_backend[0]} ({llm_backend[2]})")
-    else:
-        print("Local LLM : not running (using built-in natural templates)")
+    print_llm_status_banner(llm_backend)
     print(f"Mode      : {'Free / Connect-only (no note, no InMail)' if is_connect_only else 'Premium (Connect + Note + InMail fallback)'}")
 
     with sync_playwright() as p:
@@ -1210,12 +1244,7 @@ def main() -> int:
                     append_log("skipped_location", prof["name"], headline, prof["profile_url"], loc_label, 0.0, "", "")
                     continue
 
-                if re.search(r"\bassistant\s+to\s+(?:the\s+)?co-?founder\b", headline, re.IGNORECASE):
-                    print("Result  : [skipped_not_founder] Assistant to Co-Founder, not a Co-Founder.")
-                    append_log("skipped_not_founder", prof["name"], headline, prof["profile_url"], "", 0.0, "", "")
-                    continue
-
-                # 2. Detect inactive people FIRST (and ignore them even if ML match is high).
+                # 2. Detect inactive people BEFORE running deep classification or LLM calls.
                 act_score, act_label = score_activity(details.get("activity", ""))
                 print(f"Activity: {act_label} (score={act_score:.2f})")
 
@@ -1229,6 +1258,15 @@ def main() -> int:
                     print(f"Result  : [skipped_inactive] Ignored inactive profile ({act_label}) despite {match.score}% match.")
                     append_log("skipped_inactive", prof["name"], headline, prof["profile_url"], "", match.score, act_label, skills_str)
                     continue
+
+                # 3. Full-profile screening (rules + LLM when available) to skip interns, students & student founders.
+                verdict = classify_candidate_profile(config, details, llm_backend=llm_backend)
+                if not verdict.is_valid_target:
+                    print(f"Profile : [{verdict.category}] {verdict.reason} (via {verdict.source})")
+                    print(f"Result  : [{verdict.skip_status}] {verdict.reason}")
+                    append_log(verdict.skip_status, prof["name"], headline, prof["profile_url"], verdict.reason[:200], match.score, act_label, skills_str)
+                    continue
+                print(f"Profile : [verified: {verdict.category}] {verdict.reason} (via {verdict.source})")
 
                 print(
                     f"ML Match: {match.score}% (TF-IDF={match.tfidf_sim} | Skills=[{skills_str}] | Activity={match.activity_label})"

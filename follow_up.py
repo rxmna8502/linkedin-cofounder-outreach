@@ -9,7 +9,7 @@ import time
 
 from playwright.sync_api import Error as PlaywrightError, Frame, Locator, Page, sync_playwright
 
-from local_llm import detect_local_llm
+from local_llm import detect_local_llm, print_llm_status_banner
 from matcher import generate_followup_dm
 from outreach import (
     LOG_PATH,
@@ -363,10 +363,7 @@ def main() -> int:
     if args.no_llm:
         config["llm_provider"] = "none"
     llm_backend = None if args.no_llm else detect_local_llm(config)
-    if llm_backend:
-        print(f"Local LLM : {llm_backend[0]} ({llm_backend[2]})")
-    else:
-        print("Local LLM : not running (using built-in natural templates)")
+    print_llm_status_banner(llm_backend)
 
     cooldown = int(config.get("cooldown_seconds", 90))
     targets = load_followup_targets()

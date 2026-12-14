@@ -60,6 +60,9 @@
   "ollama_model": "",
   "lmstudio_url": "http://127.0.0.1:1234/v1",
   "lmstudio_model": "",
+  "api_base_url": "https://api.openai.com/v1",
+  "api_key": "",
+  "api_model": "gpt-4o-mini",
   "llm_timeout_seconds": 25,
   "comment_source": "feed_and_search",
   "comment_queries": [

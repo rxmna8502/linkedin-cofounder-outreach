@@ -5,10 +5,11 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+from datetime import datetime
 from collections import Counter
 from dataclasses import dataclass
 
-from local_llm import generate_text_with_local_llm
+from local_llm import evaluate_profile_with_local_llm, generate_text_with_local_llm
 
 MAX_NOTE_CHARS = 300
 
@@ -21,11 +22,14 @@ STOP_WORDS = frozenset({
 HIRING_TERMS = (
     "hiring",
     "we're hiring",
-    "looking for",
-    "intern",
-    "internship",
+    "hiring interns",
+    "hiring engineers",
+    "looking for interns",
+    "looking for engineers",
+    "looking to hire",
     "join our team",
     "open roles",
+    "recruiting",
     "building",
     "early stage",
     "seed",
@@ -59,6 +63,15 @@ class MatchResult:
     company_name: str
     focus_phrase: str
     product_topic: str
+
+
+@dataclass
+class ProfileClassification:
+    is_valid_target: bool
+    skip_status: str
+    category: str
+    reason: str
+    source: str
 
 
 def _contains_term(text: str, term: str) -> bool:
@@ -236,21 +249,187 @@ def compute_tfidf_similarity(user_doc: str, target_doc: str) -> float:
     return max(0.0, min(1.0, dot / (norm1 * norm2)))
 
 
+_NON_FOUNDER_ROLE_RE = re.compile(
+    r"\b(?:assistant\s+to\s+(?:the\s+)?co-?founder|executive\s+assistant|personal\s+assistant)\b",
+    re.IGNORECASE,
+)
+
+_CURRENT_INTERN_RE = re.compile(
+    r"(?:"
+    r"\bfounder(?:'s|s)?\s+office\s+intern\b|"
+    r"\b(?:co-?\s*)?founder\s+intern\b|"
+    r"\b(?:summer|winter|spring|fall|incoming|research|software|ai|ml|data|product|tech|engineering|marketing|operations|business)\s+intern\b|"
+    r"\b(?:trainee|apprentice)\b|"
+    r"\b(?:campus|student)\s+ambassador\b"
+    r")",
+    re.IGNORECASE,
+)
+
+_PAST_OR_HIRING_INTERN_RE = re.compile(
+    r"\b(?:ex-?\s*intern|former\s+intern|past\s+intern|previously\s+intern|hiring\s+interns?|looking\s+for\s+interns?|mentor(?:ing)?\s+interns?)\b",
+    re.IGNORECASE,
+)
+
+_GENERIC_INTERN_RE = re.compile(
+    r"\bintern\b(?:\s*(?:@|at|in|-|\||,|/)|\s*$)",
+    re.IGNORECASE,
+)
+
+_SELF_STUDENT_RE = re.compile(
+    r"(?:"
+    r"\b(?:cs|cse|it|ece|eee|ai|ml|engineering|college|university|undergrad(?:uate)?|b\.?tech|btech|b\.?e\.?|m\.?tech|mtech|bca|mca|bba|bsc|msc|phd|final[\s-]year|2nd[\s-]year|3rd[\s-]year|sophomore|junior|freshman)\s+student\b|"
+    r"\bstudent\s+(?:at|@|in|pursuing|founder|co-?founder|developer|engineer|entrepreneur)\b|"
+    r"\bpursuing\s+(?:b\.?tech|btech|b\.?e\.?|m\.?tech|mtech|bca|mca|bba|bachelor|master|degree|engineering)\b|"
+    r"\b(?:undergraduate|undergrad)\s+(?:at|@|in|student|researcher|founder)\b|"
+    r"\b(?:looking|actively\s+looking|seeking|open)\s+(?:for|to)\s+(?:an?\s+)?(?:internships?|summer\s+internships?|full[\s-]time\s+roles?|sde\s+roles?|opportunities)\b|"
+    r"\bopen\s+to\s+work\b|"
+    r"\b(?:aspiring|incoming)\s+(?:founder|co-?founder|entrepreneur|sde|swe|intern)\b|"
+    r"\b(?:gdsc|gdg|mlsa|ieee\s+student|acm\s+student)\s+(?:lead|organizer|chapter|head|president|core\s+member)\b|"
+    r"\b(?:class|batch)\s+of\s+20(?:2[7-9]|3[0-9])\b"
+    r")",
+    re.IGNORECASE,
+)
+
+_DEGREE_MARKER_RE = re.compile(
+    r"\b(?:b\.?tech|btech|b\.?e\.?|bachelor|m\.?tech|mtech|bca|mca|bba|bsc|msc|university|institute\s+of\s+technology|college\s+of\s+engineering|polytechnic)\b",
+    re.IGNORECASE,
+)
+
+
+def _has_ongoing_education(education_text: str, current_year: int | None = None) -> str | None:
+    """Return a short reason if Education shows an ongoing college degree, else None."""
+    if not education_text or not education_text.strip():
+        return None
+    year_now = current_year or datetime.now().year
+    text = re.sub(r"\s+", " ", education_text)
+    if not _DEGREE_MARKER_RE.search(text):
+        return None
+
+    for match in re.finditer(r"\b(20\d{2})\s*(?:-|–|—|\bto\b)\s*(20\d{2}|present)\b", text, re.IGNORECASE):
+        start_y = int(match.group(1))
+        end_tok = match.group(2).lower()
+        if end_tok == "present" and start_y >= year_now - 6:
+            return f"Ongoing degree listed in Education ({match.group(0)})"
+        if end_tok.isdigit():
+            end_y = int(end_tok)
+            if start_y <= year_now and end_y > year_now and end_y <= year_now + 6:
+                return f"Ongoing degree ending {end_y} listed in Education ({match.group(0)})"
+
+    exp_match = re.search(r"\bexpected\s+(?:graduation\s+)?(20\d{2})\b", text, re.IGNORECASE)
+    if exp_match and int(exp_match.group(1)) > year_now:
+        return f"Expected graduation {exp_match.group(1)} listed in Education"
+    return None
+
+
+def classify_candidate_profile(
+    config: dict,
+    profile_data: dict[str, str],
+    llm_backend: tuple[str, str, str] | None = None,
+) -> ProfileClassification:
+    """Classify full profile to filter out interns, current students, student founders, and non-decision-makers."""
+    headline = profile_data.get("headline", "")
+    top_card = profile_data.get("top_card_text", "")
+    about = profile_data.get("about", "")
+    current_exp = profile_data.get("current_experience", "")
+    education = profile_data.get("education", "")
+
+    role_surface = " | ".join(part for part in (headline, current_exp, top_card[:500]) if part)
+    bio_surface = " | ".join(part for part in (headline, current_exp, about[:1200]) if part)
+
+    if _NON_FOUNDER_ROLE_RE.search(role_surface):
+        return ProfileClassification(
+            is_valid_target=False,
+            skip_status="skipped_not_founder",
+            category="non_decision_maker",
+            reason="Headline/current role is Assistant/EA, not a decision-maker.",
+            source="rules",
+        )
+
+    cleaned_role = _PAST_OR_HIRING_INTERN_RE.sub(" ", role_surface)
+    if _CURRENT_INTERN_RE.search(cleaned_role) or _GENERIC_INTERN_RE.search(_PAST_OR_HIRING_INTERN_RE.sub(" ", f"{headline} | {current_exp}")):
+        return ProfileClassification(
+            is_valid_target=False,
+            skip_status="skipped_student_intern",
+            category="intern",
+            reason="Headline or current Experience indicates an Intern/Trainee/Ambassador role.",
+            source="rules",
+        )
+
+    student_match = _SELF_STUDENT_RE.search(bio_surface)
+    if student_match:
+        return ProfileClassification(
+            is_valid_target=False,
+            skip_status="skipped_student_intern",
+            category="student_founder" if re.search(r"\b(?:co-?\s*)?founder\b", headline, re.IGNORECASE) else "student",
+            reason=f"Profile self-identifies as student/job-seeker ('{student_match.group(0).strip()}').",
+            source="rules",
+        )
+
+    ongoing_edu = _has_ongoing_education(education)
+    if ongoing_edu:
+        return ProfileClassification(
+            is_valid_target=False,
+            skip_status="skipped_student_intern",
+            category="student_founder" if re.search(r"\b(?:co-?\s*)?founder\b", headline, re.IGNORECASE) else "student",
+            reason=ongoing_edu,
+            source="rules",
+        )
+
+    if llm_backend is not None:
+        llm_verdict = evaluate_profile_with_local_llm(config, profile_data, backend_info=llm_backend)
+        if llm_verdict is not None:
+            cat = llm_verdict.get("category") or "non_decision_maker"
+            reason = llm_verdict.get("reason") or "Screened by LLM"
+            is_stu_intern = llm_verdict.get("is_student_or_intern") or cat in ("student_founder", "intern", "student", "job_seeker")
+            if not llm_verdict.get("decision_maker") or is_stu_intern:
+                return ProfileClassification(
+                    is_valid_target=False,
+                    skip_status="skipped_student_intern" if is_stu_intern else "skipped_not_founder",
+                    category=cat,
+                    reason=reason,
+                    source="llm",
+                )
+            return ProfileClassification(
+                is_valid_target=True,
+                skip_status="",
+                category=cat,
+                reason=reason,
+                source="llm",
+            )
+        return ProfileClassification(
+            is_valid_target=True,
+            skip_status="",
+            category="real_founder",
+            reason="Passed full-profile rules (LLM returned fallback).",
+            source="rules (llm fallback)",
+        )
+
+    return ProfileClassification(
+        is_valid_target=True,
+        skip_status="",
+        category="real_founder",
+        reason="Passed full-profile rules.",
+        source="rules",
+    )
+
+
 def score_profile(config: dict, profile_data: dict[str, str]) -> MatchResult:
     """Score how well a Co-Founder's profile + activity matches the user's skills and goals."""
     skills = [s.strip() for s in config.get("skills", []) if s.strip()]
     domains = [d.strip() for d in config.get("target_domains", []) if d.strip()]
     user_role = config.get("internship_role", "")
-    user_bio = config.get("my_bio", "")
+    value_pitch = config.get("value_pitch", "")
 
-    user_doc = " ".join([user_role, user_bio, " ".join(skills), " ".join(domains)])
+    # Exclude student/seeking bio words so peers looking for internships don't inflate TF-IDF.
+    user_doc = " ".join([user_role, value_pitch, " ".join(skills), " ".join(domains)])
 
     headline = profile_data.get("headline", "")
     about = profile_data.get("about", "")
     experience = profile_data.get("experience", "")
+    profile_skills = profile_data.get("skills", "")
     activity = profile_data.get("activity", "")
 
-    target_doc = " ".join([headline, about, experience, activity])
+    target_doc = " ".join([headline, about, experience, profile_skills, activity])
 
     tfidf_sim = compute_tfidf_similarity(user_doc, target_doc)
     matched_skills = [s for s in skills if _contains_term(target_doc, s)]

@@ -12,9 +12,10 @@ An open-source Playwright + local TF-IDF outreach assistant built for internship
 
 - **Active-founder discovery (`active_posts_first`):** Prioritizes Co-Founders actively posting recently (`sortBy="date_posted"`) across rotated search queries (`search_state.json`), then tops up from People search.
 - **Location & inactive-first filtering:** Enforces configurable country/city filtering (default: India `geoUrn=102713980`) and detects inactive accounts (`"hasn't posted lately"`, `>= 1 month` old) before sending.
-- **Local TF-IDF + skill matching (`matcher.py`):** Scores `Headline`, `About`, `Experience`, and `Activity` against your `skills`, `target_domains`, and `my_bio` (default minimum `40%`) with zero external AI API keys.
+- **Full-profile screening (rules + LLM):** Scrapes `Headline`, `About`, `Experience`, `Education`, `Skills`, and `Activity` to filter out interns (`Founder Intern`, `Founder's Office Intern`, trainees), current students, and student founders before scoring.
+- **Local TF-IDF + skill matching (`matcher.py`):** Scores `Headline`, `About`, `Experience`, `Skills`, and `Activity` against your role, `skills`, and `target_domains` (default minimum `40%`) with zero external AI API keys required.
 - **Natural custom notes + Free / Premium modes:** Supports **Free / Connect-only mode** (`account_type: "free"` or `--connect-only`, sending without a note to avoid free note caps, with automatic upsell fallback) as well as **Premium mode** (custom `<=300`-char notes + optional InMail fallback `>= 65%` match).
-- **Optional Local LLM (Ollama / LM Studio):** Automatically uses a running local **Ollama** (`127.0.0.1:11434`) or **LM Studio** (`127.0.0.1:1234/v1`) model to write tailored notes, follow-up DMs, and InMails—or falls back cleanly to built-in human-sounding templates with zero setup.
+- **Local LLM (Ollama / LM Studio) or OpenAI-compatible API + automatic fallback:** Automatically checks **Ollama** (`127.0.0.1:11434`), **LM Studio** (`127.0.0.1:1234/v1`), or an optional **API key** (`api_key` / `LLM_API_KEY`) for deeper full-profile screening and custom messaging. If none are running, prints a red startup notice and falls back cleanly to built-in rules and templates.
 - **Follow-up DMs (`follow_up.py`), stream commenting (`engage_posts.py`), invite cleanup (`cleanup_invites.py`), & stats (`stats.py`):** Message accepted connections with your resume/portfolio links, comment thoughtfully on posts matching your stream/skills, withdraw unanswered pending invites (`>= 21` days), and inspect stats.
 
 ## Example Output
@@ -45,7 +46,8 @@ Cooldown timer started (90s before next profile)...
    - `internship_role`, `value_pitch`, `skills`, `target_domains`, `my_bio`
    - `country_filter`, `geo_urn`, `allowed_locations` (clear `allowed_locations` and `geo_urn` for global search)
    - `account_type`: `"free"` (default in `config.example.json`: Connect without note + no InMail) or `"premium"` (Connect with note + InMail fallback)
-   - `llm_provider`: `"auto"` (uses running **Ollama** or **LM Studio**, else templates), `"ollama"`, `"lmstudio"`, or `"none"`
+   - `llm_provider`: `"auto"` (tries **Ollama**, **LM Studio**, then **API** if configured, else falls back to rules + templates), `"ollama"`, `"lmstudio"`, `"api"`, or `"none"`
+   - `api_base_url`, `api_key` (or `LLM_API_KEY` / `OPENAI_API_KEY` env var), `api_model` (optional OpenAI-compatible fallback endpoint)
    - `min_match_score` (default `40`), `min_activity_score` (default `0.75`), `cooldown_seconds` (default `90`)
 
 ## Run
