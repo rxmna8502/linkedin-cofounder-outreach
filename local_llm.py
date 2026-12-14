@@ -90,7 +90,14 @@ def detect_local_llm(config: dict) -> tuple[str, str, str] | None:
         return None
 
     ollama_url = (config.get("ollama_url") or "http://127.0.0.1:11434").rstrip("/")
-    lmstudio_url = (config.get("lmstudio_url") or "http://127.0.0.1:1234/v1").rstrip("/")
+    configured_lms = (config.get("lmstudio_url") or "").strip().rstrip("/")
+    lmstudio_candidates: list[str] = []
+    for cand in (configured_lms, "http://127.0.0.1:1234/v1", "http://127.0.0.1:8000/v1"):
+        if not cand:
+            continue
+        norm = cand if cand.endswith("/v1") else f"{cand}/v1"
+        if norm not in lmstudio_candidates:
+            lmstudio_candidates.append(norm)
     api_url, api_key, api_model = resolve_api_settings(config)
 
     if pref in ("auto", "ollama"):
@@ -101,11 +108,19 @@ def detect_local_llm(config: dict) -> tuple[str, str, str] | None:
                 return "ollama", ollama_url, model
 
     if pref in ("auto", "lmstudio"):
-        models = _http_json(f"{lmstudio_url}/models", timeout=2.0, use_proxy=False)
-        if models and isinstance(models.get("data"), list) and models["data"]:
-            model = (config.get("lmstudio_model") or "").strip() or models["data"][0].get("id", "")
-            if model:
-                return "lmstudio", lmstudio_url, model
+        for lms_url in lmstudio_candidates:
+            models = _http_json(f"{lms_url}/models", timeout=2.0, use_proxy=False)
+            if models and isinstance(models.get("data"), list) and models["data"]:
+                chat_ids = [
+                    str(m.get("id", ""))
+                    for m in models["data"]
+                    if m.get("id") and "embed" not in str(m.get("id", "")).lower()
+                ]
+                model = (config.get("lmstudio_model") or "").strip() or (
+                    chat_ids[0] if chat_ids else str(models["data"][0].get("id", ""))
+                )
+                if model:
+                    return "lmstudio", lms_url, model
 
     if pref in ("auto", "api") and api_key and api_model:
         return "api", api_url, api_model
@@ -131,7 +146,7 @@ def print_llm_status_banner(llm_backend: tuple[str, str, str] | None) -> None:
     print("[NOTICE] START YOUR LOCAL LLM OR ADD AN API KEY FOR BETTER EXPERIENCE!")
     print(f"{reset}{red}" + "-" * 74)
     print("  No Ollama, LM Studio, or API key detected right now.")
-    print("  1) Local (Free): Start LM Studio Server (port 1234) or Ollama (port 11434), OR")
+    print("  1) Local (Free): Start LM Studio Server (port 1234/8000) or Ollama (port 11434), OR")
     print("  2) API Fallback: Set 'api_key' / 'api_base_url' in config.json (or LLM_API_KEY env).")
     print("  Continuing in FALLBACK MODE: full-profile rules + TF-IDF scorer + templates.")
     print(f"{red_bold}" + "=" * 74 + f"{reset}\n")
@@ -152,7 +167,7 @@ def _chat_completion(
         return ""
 
     provider, base_url, model = info
-    timeout = float(config.get("llm_timeout_seconds", 25))
+    timeout = float(config.get("llm_timeout_seconds", 45))
 
     if provider == "ollama":
         resp = _http_json(
@@ -182,21 +197,45 @@ def _chat_completion(
         headers = {"Authorization": f"Bearer {api_key}"}
         use_proxy = True
 
-    resp = _http_json(
-        f"{base_url}/chat/completions",
-        payload={
-            "model": model,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-        },
-        timeout=timeout,
-        headers=headers,
-        use_proxy=use_proxy,
-    )
+    base_payload: dict[str, Any] = {
+        "model": model,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+    }
+    if provider == "lmstudio":
+        # Avoid thinking models burning the token budget inside reasoning_content.
+        fast_payload = {
+            **base_payload,
+            "reasoning_effort": "none",
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
+        resp = _http_json(
+            f"{base_url}/chat/completions",
+            payload=fast_payload,
+            timeout=timeout,
+            headers=headers,
+            use_proxy=use_proxy,
+        )
+        if resp is None:
+            resp = _http_json(
+                f"{base_url}/chat/completions",
+                payload=base_payload,
+                timeout=timeout,
+                headers=headers,
+                use_proxy=use_proxy,
+            )
+    else:
+        resp = _http_json(
+            f"{base_url}/chat/completions",
+            payload=base_payload,
+            timeout=timeout,
+            headers=headers,
+            use_proxy=use_proxy,
+        )
     if resp and isinstance(resp.get("choices"), list) and resp["choices"]:
         return ((resp["choices"][0].get("message") or {}).get("content") or "").strip()
     return ""
@@ -296,14 +335,14 @@ def evaluate_profile_with_local_llm(
     )
     user_prompt = (
         f"Target internship role: {role}\n\n"
-        f"HEADLINE: {profile_data.get('headline', '')[:300]}\n"
-        f"LOCATION: {profile_data.get('location', '')[:120]}\n"
-        f"ABOUT: {profile_data.get('about', '')[:1200]}\n"
-        f"CURRENT EXPERIENCE: {profile_data.get('current_experience', '')[:700]}\n"
-        f"FULL EXPERIENCE: {profile_data.get('experience', '')[:2200]}\n"
-        f"EDUCATION: {profile_data.get('education', '')[:1200]}\n"
-        f"SKILLS: {profile_data.get('skills', '')[:600]}\n"
-        f"ACTIVITY: {profile_data.get('activity', '')[:800]}\n"
+        f"HEADLINE: {profile_data.get('headline', '')[:250]}\n"
+        f"LOCATION: {profile_data.get('location', '')[:100]}\n"
+        f"ABOUT: {profile_data.get('about', '')[:700]}\n"
+        f"CURRENT EXPERIENCE: {profile_data.get('current_experience', '')[:500]}\n"
+        f"FULL EXPERIENCE: {profile_data.get('experience', '')[:950]}\n"
+        f"EDUCATION: {profile_data.get('education', '')[:700]}\n"
+        f"SKILLS: {profile_data.get('skills', '')[:300]}\n"
+        f"ACTIVITY: {profile_data.get('activity', '')[:400]}\n"
     )
     raw = _chat_completion(
         config,

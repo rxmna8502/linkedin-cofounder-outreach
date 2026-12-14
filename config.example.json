@@ -63,7 +63,7 @@
   "api_base_url": "https://api.openai.com/v1",
   "api_key": "",
   "api_model": "gpt-4o-mini",
-  "llm_timeout_seconds": 25,
+  "llm_timeout_seconds": 45,
   "comment_source": "feed_and_search",
   "comment_queries": [
     "AI startup building India",

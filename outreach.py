@@ -722,8 +722,8 @@ def _find_top_card_and_connect(page: Page) -> dict:
       const more = controls.find(el => {
         if (el.tagName !== 'BUTTON') return false;
         const t = (el.innerText || '').replace(/\\s+/g, ' ').trim().toLowerCase();
-        const a = (el.getAttribute('aria-label') || '').toLowerCase();
-        return t === 'more' || a === 'more actions' || a.startsWith('more actions');
+        const a = (el.getAttribute('aria-label') || '').trim().toLowerCase();
+        return t === 'more' || a === 'more' || a === 'more actions' || a.startsWith('more actions');
       });
 
       if (more) {
@@ -749,25 +749,31 @@ def _click_connect_in_open_menu(page: Page) -> dict:
         return rect.width > 0 && rect.height > 0;
       };
       const menus = Array.from(document.querySelectorAll(
-        "div[role='menu'], div.artdeco-dropdown__content--is-open, [role='listbox'], div.artdeco-dropdown__content[aria-hidden='false']"
+        "div[role='menu'], div.artdeco-dropdown__content--is-open, [role='listbox'], div.artdeco-dropdown__content[aria-hidden='false'], [role='dialog'], [popover]:popover-open"
       )).filter(isVisible);
 
-      const items = [];
+      const candidates = [];
       for (const menu of menus) {
-        for (const el of menu.querySelectorAll("button, a, div[role='button'], [role='menuitem'], li")) {
-          if (!isVisible(el)) continue;
-          const t = (el.innerText || '').replace(/\\s+/g, ' ').trim();
-          const a = (el.getAttribute('aria-label') || '');
-          const h = (el.getAttribute('href') || '');
-          items.push({ tag: el.tagName, text: t.slice(0, 60), aria: a, href: h });
-          if (
-            t.toLowerCase() === 'connect' ||
-            (a.toLowerCase().includes('invite') && a.toLowerCase().includes('connect')) ||
-            h.toLowerCase().includes('custom-invite')
-          ) {
-            el.click();
-            return { clicked: true, target: { tag: el.tagName, text: t, aria: a, href: h }, items };
-          }
+        candidates.push(...menu.querySelectorAll("button, a, div[role='button'], [role='menuitem'], [role='option'], li"));
+      }
+      if (candidates.length === 0) {
+        candidates.push(...document.querySelectorAll("[role='menuitem'], a[href*='custom-invite']"));
+      }
+
+      const items = [];
+      for (const el of candidates) {
+        if (!isVisible(el)) continue;
+        const t = (el.innerText || '').replace(/\\s+/g, ' ').trim();
+        const a = (el.getAttribute('aria-label') || '');
+        const h = (el.getAttribute('href') || '');
+        items.push({ tag: el.tagName, text: t.slice(0, 60), aria: a, href: h });
+        if (
+          t.toLowerCase() === 'connect' ||
+          (a.toLowerCase().includes('invite') && a.toLowerCase().includes('connect')) ||
+          h.toLowerCase().includes('custom-invite')
+        ) {
+          el.click();
+          return { clicked: true, target: { tag: el.tagName, text: t, aria: a, href: h }, items };
         }
       }
       return { clicked: false, items };
