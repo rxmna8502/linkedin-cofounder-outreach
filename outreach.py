@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -31,6 +33,19 @@ EXAMPLE_CONFIG_PATH = BASE_DIR / "config.example.json"
 LOG_PATH = BASE_DIR / "outreach_log.csv"
 STATE_PATH = BASE_DIR / "search_state.json"
 PROFILE_DIR = BASE_DIR / "chrome_profile"
+PW_TMP_DIR = BASE_DIR / ".pw_tmp"
+
+
+def ensure_playwright_temp_dir() -> Path:
+    """Point Node/Playwright's temp dir to a local writable folder so Windows AppData Temp EPERM won't block launch."""
+    PW_TMP_DIR.mkdir(parents=True, exist_ok=True)
+    for stale in PW_TMP_DIR.glob("playwright-artifacts-*"):
+        shutil.rmtree(stale, ignore_errors=True)
+    tmp_str = str(PW_TMP_DIR)
+    os.environ["TEMP"] = tmp_str
+    os.environ["TMP"] = tmp_str
+    os.environ["TMPDIR"] = tmp_str
+    return PW_TMP_DIR
 
 
 def load_config() -> dict:
@@ -1187,6 +1202,7 @@ def main() -> int:
     print_llm_status_banner(llm_backend)
     print(f"Mode      : {'Free / Connect-only (no note, no InMail)' if is_connect_only else 'Premium (Connect + Note + InMail fallback)'}")
 
+    ensure_playwright_temp_dir()
     with sync_playwright() as p:
         context = p.chromium.launch_persistent_context(
             user_data_dir=str(PROFILE_DIR),

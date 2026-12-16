@@ -8,7 +8,7 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
-from outreach import PROFILE_DIR, _scroll_by, ensure_logged_in, goto_safe, load_config
+from outreach import PROFILE_DIR, _scroll_by, ensure_logged_in, ensure_playwright_temp_dir, goto_safe, load_config
 
 SENT_INVITES_URL = "https://www.linkedin.com/mynetwork/invitation-manager/sent/"
 
@@ -47,6 +47,7 @@ def main() -> int:
     config = load_config()
     cutoff_days = args.days if args.days is not None else int(config.get("withdraw_after_days", 21))
 
+    ensure_playwright_temp_dir()
     with sync_playwright() as p:
         context = p.chromium.launch_persistent_context(
             user_data_dir=str(PROFILE_DIR),

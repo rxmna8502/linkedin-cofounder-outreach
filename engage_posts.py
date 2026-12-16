@@ -22,6 +22,7 @@ from outreach import (
     _scroll_by,
     copy_to_clipboard,
     ensure_logged_in,
+    ensure_playwright_temp_dir,
     goto_safe,
     load_config,
     normalize_profile_url,
@@ -272,6 +273,7 @@ def main() -> int:
     like_post = args.like or bool(config.get("like_on_comment", True))
     seen_keys = load_commented_keys()
 
+    ensure_playwright_temp_dir()
     with sync_playwright() as p:
         context = p.chromium.launch_persistent_context(
             user_data_dir=str(PROFILE_DIR),

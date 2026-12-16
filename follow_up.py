@@ -18,6 +18,7 @@ from outreach import (
     append_log,
     copy_to_clipboard,
     ensure_logged_in,
+    ensure_playwright_temp_dir,
     goto_safe,
     load_config,
     run_cooldown,
@@ -374,6 +375,7 @@ def main() -> int:
 
     print(f"Found {len(targets)} sent profiles to check for acceptance.")
 
+    ensure_playwright_temp_dir()
     with sync_playwright() as p:
         context = p.chromium.launch_persistent_context(
             user_data_dir=str(PROFILE_DIR),
